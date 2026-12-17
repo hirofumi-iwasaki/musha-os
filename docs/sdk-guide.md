@@ -1,10 +1,10 @@
-# Writing a C program for Musha-OS 0.3.0
+# Writing a C program for Musha-OS 0.4.0
 
 ## English
 
 This guide is for people who want to write their own program, not only build the sample. Tool commands are in the [SDK reference](sdk.md); how the OS loads and runs the file is in [running an application](external-app.md); the exact numbers are in the [ABI ledger](application-abi.md). The ABI is **experimental candidate r1** and may change in a later version.
 
-### 1. What a program can do in 0.3.0
+### 1. What a program can do in 0.4.0
 
 A program runs at Ring 3 with its own stack and a private memory arena. It can call exactly three operations:
 
@@ -12,7 +12,7 @@ A program runs at Ring 3 with its own stack and a private memory arena. It can c
 |---|---|---|
 | `musha_query(uint64_t *features)` | Reports the feature mask (`MUSHA_FEATURE_BASE` = 1 in r1) | `MUSHA_OK` or an error |
 | `musha_log(const void *bytes, uint64_t length, uint64_t *written)` | Shows UTF-8 text on the kernel console (80 columns × 24 rows). Printable ASCII and newline are rendered; other bytes appear as `.` | `MUSHA_OK` with `*written` = bytes accepted, or an error |
-| `musha_exit(int32_t status)` | Ends the program. The screen shows `AUTORUN.ELF exited: status <n>`; the machine halts until reboot | never returns |
+| `musha_exit(int32_t status)` | Ends the program. The screen shows `AUTORUN.ELF exited: status <n>`, then returns to the viewer | never returns |
 
 There is no libc: no `printf`, `malloc`, file, keyboard, timer, network or drawing call. Output is `musha_log` only. The SDK supplies `memcpy`, `memset`, `memmove` and `memcmp` because the compiler may emit calls to them.
 
@@ -38,7 +38,7 @@ Static and global variables work: `.data` is loaded from the file and `.bss` is 
 - Stack: 64 KiB. Do not place large arrays on the stack; use the arena or static storage.
 - Floating point: x87 and SSE2 are available; AVX is not. The compiler flags already select `-march=x86-64 -mno-avx`.
 - No red zone (`-mno-red-zone`), no stack protector, no PIC. Keep the SDK flags.
-- Privileged instructions, port I/O and access to kernel memory fault. A fault shows `AUTORUN.ELF faulted` with the vector, error code, RIP and RSP, then halts.
+- Privileged instructions, port I/O and access to kernel memory fault. A fault shows `AUTORUN.ELF faulted` with the vector, error code, RIP and RSP, then returns to the viewer for recoverable user faults.
 - Infinite loops are not interrupted: the program owns the CPU until it calls `musha_exit`. Reboot to recover.
 
 ### 4. The NOTE: what the file declares
@@ -99,17 +99,17 @@ Validated on 2026-10-14 by temporarily replacing the actual sample, running `che
 | `rejected: ELF_MEMORY` / `ELF_COLLISION` | Requested arena or stack does not fit | Reduce the note's arena/stack request |
 | `AUTORUN.ELF faulted` | Page fault, privileged instruction or bad pointer in your code | RIP tells where; check pointers against the arena and stack ranges |
 | `musha_log` returns `MUSHA_ERR_DENIED` | Note lacks the log permission | Use the SDK's note generation |
-| `No medium` or viewer without your file | The OS did not read the drive | See [hardware status](https://github.com/hirofumi-iwasaki/musha-os/blob/main/docs/hardware-verification-status.md); MacBook Pro 2018 is unsupported in 0.3.0 |
+| `No medium` or viewer without your file | The OS did not read the drive | See [hardware status](https://github.com/hirofumi-iwasaki/musha-os/blob/main/docs/hardware-verification-status.md); MacBook Pro 2018 acceptance is pending for 0.4.0 |
 
-### 8. Not available in 0.3.0
+### 8. Not available in 0.4.0
 
-Rust programs (the Rust files in the repository are compile-only checks), input, files, timers, drawing commands, networking, returning to the viewer without reboot, more than one program per boot, and any ABI stability promise.
+Rust programs (the Rust files in the repository are compile-only checks), input, files, timers, drawing commands, networking, and any ABI stability promise.
 
 ## 日本語
 
 本書はサンプルをビルドするだけでなく、自分のプログラムを書きたい人向けの案内です。ツールのコマンドは[SDK リファレンス](sdk.md)、OS がファイルを読み込んで実行する手順は[アプリの実行](external-app.md)、正確な数値は[ABI 台帳](application-abi.md)にあります。ABI は**実験候補 r1** で、後続の版で変わる可能性があります。
 
-### 1. 0.3.0 でプログラムにできること
+### 1. 0.4.0 でプログラムにできること
 
 プログラムは Ring 3 で、専用のスタックと専用のメモリー領域（arena）を持って動きます。呼べる操作はちょうど 3 つです。
 
@@ -117,7 +117,7 @@ Rust programs (the Rust files in the repository are compile-only checks), input,
 |---|---|---|
 | `musha_query(uint64_t *features)` | 機能マスクを返す（r1 では `MUSHA_FEATURE_BASE` = 1） | `MUSHA_OK` またはエラー |
 | `musha_log(const void *bytes, uint64_t length, uint64_t *written)` | UTF-8 テキストをカーネルのコンソール（80 桁×24 行）に表示。ASCII 印字可能文字と改行だけ描画し、他のバイトは `.` | `MUSHA_OK` と受理バイト数、またはエラー |
-| `musha_exit(int32_t status)` | プログラムを終了。画面に `AUTORUN.ELF exited: status <n>` を表示し、再起動まで停止 | 戻らない |
+| `musha_exit(int32_t status)` | プログラムを終了。画面に `AUTORUN.ELF exited: status <n>` を表示し、一覧へ復帰 | 戻らない |
 
 libc はありません。`printf`・`malloc`・ファイル・キーボード・タイマー・通信・描画の呼出しはなく、出力は `musha_log` だけです。コンパイラーが呼ぶことがあるため、SDK は `memcpy`・`memset`・`memmove`・`memcmp` を用意しています。
 
@@ -143,8 +143,8 @@ SDK の `crt0` が `int musha_main(const musha_start_info_v1 *info)` を呼び�
 - スタック：64 KiB。大きな配列はスタックに置かず、arena か静的領域へ。
 - 浮動小数点：x87 と SSE2 が使えます。AVX は使えません（SDK のフラグ `-march=x86-64 -mno-avx` が既に選んでいます）。
 - red zone なし（`-mno-red-zone`）、スタックプロテクターなし、PIC なし。SDK のフラグを変えないこと。
-- 特権命令・ポート I/O・カーネルメモリーへのアクセスは例外になります。例外時は `AUTORUN.ELF faulted` と vector・error code・RIP・RSP を表示して停止します。
-- 無限ループは止められません。`musha_exit` を呼ぶまで CPU はプログラムのものです。復帰は再起動です。
+- 特権命令・ポート I/O・カーネルメモリーへのアクセスは例外になります。例外時は `AUTORUN.ELF faulted` と vector・error code・RIP・RSP を表示し、回復可能な場合は一覧へ戻ります。
+- 無限ループは止められません。`musha_exit` を呼ぶまで CPU はプログラムのものです。無限ループからの復帰には再起動が必要です。
 
 ### 4. NOTE：ファイルが宣言するもの
 
@@ -204,8 +204,8 @@ int musha_main(const musha_start_info_v1 *info) {
 | `rejected: ELF_MEMORY` / `ELF_COLLISION` | 要求した arena かスタックが収まらない | ノートの要求量を減らす |
 | `AUTORUN.ELF faulted` | ページフォルト・特権命令・不正ポインター | RIP が場所を示す。ポインターを arena・スタックの範囲と照合 |
 | `musha_log` が `MUSHA_ERR_DENIED` | ノートにログ権限がない | SDK のノート生成を使う |
-| `No medium` やビューアーに自分のファイルが出ない | OS が USB を読めていない | [実機確認状況](https://github.com/hirofumi-iwasaki/musha-os/blob/main/docs/hardware-verification-status.md)を参照。MacBook Pro 2018 は 0.3.0 では未対応 |
+| `No medium` やビューアーに自分のファイルが出ない | OS が USB を読めていない | [実機確認状況](https://github.com/hirofumi-iwasaki/musha-os/blob/main/docs/hardware-verification-status.md)を参照。MacBook Pro 2018 の 0.4.0 実機受入は未実施 |
 
-### 8. 0.3.0 で使えないもの
+### 8. 0.4.0 で使えないもの
 
-Rust のプログラム（リポジトリの Rust ファイルはコンパイル検査専用）、入力、ファイル、タイマー、描画命令、通信、再起動なしでのビューアー復帰、1 起動に 2 つ以上のプログラム、ABI の安定性の保証。
+Rust のプログラム（リポジトリの Rust ファイルはコンパイル検査専用）、入力、ファイル、タイマー、描画命令、通信、ABI の安定性の保証。

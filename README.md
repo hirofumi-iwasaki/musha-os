@@ -2,6 +2,8 @@
 
 ## English
 
+**v0.4.0 development candidate** · [Changes and validation](docs/release-notes-0.4.0.md) · [Approved scope](docs/release-scope-0.4.0.md) · [Work plan](docs/work-plan-0.4.0.md)
+
 **v0.3.0 release — developer preview: run your own C program at Ring 3**
 
 [v0.3.0 downloads](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.3.0) · [Release notes](docs/release-notes-0.3.0.md) · [Release scope](docs/release-scope-0.3.0.md) · [C SDK](docs/sdk.md)
@@ -152,6 +154,8 @@ and record its source, version, and changes.
 ---
 
 ## 日本語
+
+**v0.4.0 開発候補** · [変更点と検証状況](docs/release-notes-0.4.0.md) · [確定方針](docs/release-scope-0.4.0.md) · [作業計画](docs/work-plan-0.4.0.md)
 
 **v0.3.0 公開版— 開発者プレビュー：自作 C プログラムを Ring 3 で実行**
 

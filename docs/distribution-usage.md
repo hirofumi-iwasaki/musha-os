@@ -1,53 +1,20 @@
 # 配布・配備手順 / Distribution and deployment
 
-## v0.3.0 candidate root files / 候補のルートファイル
+## v0.4.0 candidate / 公開前の候補
 
-English: `README.TXT` is generated from VERSION (ASCII, CRLF, at most 72
-columns, under 4 KiB). The diagnostic marker is `DIAGNOSE.TXT`, unchanged
-16-byte contents `Hello Musha-OS!\n` and FNV `9A42A948C590F507`. Initial images
-contain EFI, DIAGNOSE.TXT and README.TXT; license texts are supplied in the
-files/deployment archives as before. Use the matching files ZIP to populate
-all managed USB files, including the eight third-party notices.
+The initial image and update ZIP contain the same 12 managed files. Keep the ASCII README unchanged. Put optional ELF programs in the root. Use the matching deployment tools and verify SHA256SUMS first. Run the updater without `--apply` to review changes. On macOS, apply only after matching the external FAT32 volume UUID and specifying a new host backup directory. The updater recognizes published v0.3.0 files by SHA-256. Unknown changes block migration. If interrupted, use the external update-result.json and verified backup to restore managed files individually. Leave user files intact.
 
-Before the next physical acceptance, preview and apply the matching files ZIP
-with `update-usb.py`. Record `verified-files` for EFI, DIAGNOSE.TXT, README.TXT,
-LICENSE, NOTICE, all eight third_party files and update-manifest.json. Confirm
-`verified-absent` contains the old marker. Backups must be outside the USB.
-Place the user's optional AUTORUN.ELF separately and record its hash; eject
-safely. Physical update remains owner-approved. See the
-[manifest migration rules](release-distribution-policy.md#managed-marker-migration-2026-10-14--管理マーカーの移行).
-
-日本語：`README.TXT` はVERSIONから生成し、ASCII・CRLF・72桁以内・4 KiB未満とします。
-診断用ファイルは `DIAGNOSE.TXT`、内容16 byteとFNV `9A42A948C590F507` は不変です。
-初回イメージにはEFI・DIAGNOSE.TXT・README.TXTを配置し、ライセンス類は従来どおり
-files/deploymentアーカイブに同梱します。全管理ファイルをUSBへ揃える際は対応する
-files ZIPを使用し、third_partyの8ファイルも配置してください。
-
-次回の実機受入前に対応するZIPでdry-runとapplyを行い、`verified-files` のEFI・
-DIAGNOSE.TXT・README.TXT・LICENSE・NOTICE・third_partyの8ファイル・
-update-manifest.jsonを確認します。`verified-absent` で旧マーカー不在を確認し、
-退避はUSB外へ保存します。任意のAUTORUN.ELFは別途配置・ハッシュ記録して安全に
-取り外します。実USB更新は所有者承認後に行います。
-
-以下のv0.2.0配布物の記述は公開当時のもので、公開済み配布物は変更しません。
-
-v0.2.0は[GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.2.0)で公開済みです。
-README・Release本文の作成と公開後の訂正は[リリース文書規約](release-editorial-policy.md)に従ってください。
-v0.1.0の確認実績とv0.2.0候補の確認は別です。
-[配布方針](release-distribution-policy.md)・[実機確認状況](hardware-verification-status.md)・
-[v0.2.0実機受入](hardware-acceptance-0.2.0.md)を参照してください。
+初回イメージと更新 ZIP の管理対象は EFI、README、DOCS 配下のライセンス類の計12件です。README は起動確認にも使うため変更しないでください。更新 ZIP の manifest は媒体に書き込みません。公開版 v0.3.0 の管理対象だけをハッシュで識別し、旧配置のライセンス類、DIAGNOSE.TXT、旧管理情報を退避後に撤去します。未確認の変更がある場合は書込み前に停止します。ローカルビルドの旧 EFI は公開版と異なる場合があります。新規媒体で試し、利用者のファイルは別途保管してください。
 
 ## 配布物
 
-- `musha-os-v0.2.0-x64-usb.img.gz`: 初回・復旧用64 MiB GPT/FAT32像、論理512 byteのみ。
-- `musha-os-v0.2.0-x64-files.zip`: 通常更新用。update-manifest.jsonが配置先・長さ・SHA-256を定義。
-- `musha-os-v0.2.0-x64-deployment.zip`: ホストツール、方針、手順、ライセンス・帰属表示。
+- `musha-os-v0.4.0-x64-usb.img.gz`: 初回・復旧用64 MiB GPT/FAT32像、論理512 byteのみ。
+- `musha-os-v0.4.0-x64-files.zip`: 通常更新用。update-manifest.jsonが配置先・長さ・SHA-256を定義。
+- `musha-os-v0.4.0-x64-deployment.zip`: ホストツール、方針、手順、ライセンス・帰属表示。
 - `build-manifest.json`と`SHA256SUMS`: ビルド元、dirty状態、タグ、条件、各成果物識別。
-- `musha-os-0.2.0.tar.gz`: 開発・QEMU検証資料。Source code ZIPも起動媒体ではありません。
+- `musha-os-0.4.0-candidate.tar.gz`: 開発・QEMU検証資料。Source code ZIPも起動媒体ではありません。
 
-イメージとファイルZIPは同じEFIから生成します。イメージはEFIとMUSHA.TXTを保持し、
-ライセンスはfiles.zipとdeployment.zipに同梱します。イメージだけを再配布せず、
-これらを一緒に提供してください。
+- `musha-os-v0.4.0-x64-c-sdk.zip` で C サンプルを作成できます。
 
 ## 候補作成
 
@@ -56,13 +23,13 @@ v0.1.0の確認実績とv0.2.0候補の確認は別です。
 独立target-dirでビルドし、任意Rust flags、debug/fault/probeを拒否します。
 
 ```sh
-python3 tools/prepare-release.py --version 0.2.0 --output dist/candidate
+python3 tools/prepare-release.py --version 0.4.0 --output dist/candidate
 # 未コミット変更を試すときだけ。正式候補には昇格できません。
-python3 tools/prepare-release.py --version 0.2.0 --allow-dirty --output dist/preview
+python3 tools/prepare-release.py --version 0.4.0 --allow-dirty --output dist/preview
 # 承認済み既存タグを指すcleanなHEAD上で。タグは作成しません。
-python3 tools/prepare-release.py --version 0.2.0 --tag v0.2.0 --output dist/tagged-candidate
+python3 tools/prepare-release.py --version 0.4.0 --tag v0.4.0 --output dist/tagged-candidate
 # 同一commit・version・tagの検証済み通常EFIと元manifestを再使用
-python3 tools/prepare-release.py --version 0.2.0 --tag v0.2.0 --efi verified/BOOTX64.EFI --provenance verified/build-manifest.json --output dist/repack
+python3 tools/prepare-release.py --version 0.4.0 --tag v0.4.0 --efi verified/BOOTX64.EFI --provenance verified/build-manifest.json --output dist/repack
 ```
 
 公開時は再生成も不要です。試験した候補ファイルをそのまま添付してください。
@@ -80,10 +47,10 @@ python3 tools/prepare-release.py --version 0.2.0 --tag v0.2.0 --efi verified/BOO
 ```sh
 (cd dist/candidate && shasum -a 256 -c SHA256SUMS)
 cd dist/candidate
-gzip -dk musha-os-v0.2.0-x64-usb.img.gz
+gzip -dk musha-os-v0.4.0-x64-usb.img.gz
 cd ../..
-python3 tools/deploy-image.py dist/candidate/musha-os-v0.2.0-x64-usb.img out/virtual-usb.img --capacity-bytes 34359738368
-python3 tools/deploy-image.py dist/candidate/musha-os-v0.2.0-x64-usb.img out/virtual-usb.img --capacity-bytes 34359738368 --apply
+python3 tools/deploy-image.py dist/candidate/musha-os-v0.4.0-x64-usb.img out/virtual-usb.img --capacity-bytes 34359738368
+python3 tools/deploy-image.py dist/candidate/musha-os-v0.4.0-x64-usb.img out/virtual-usb.img --capacity-bytes 34359738368 --apply
 ```
 
 最初のハッシュ照合は`(cd dist/candidate && shasum -a 256 -c SHA256SUMS)`で実行します。
@@ -112,24 +79,24 @@ v0.3.0以降の媒体は種別をMicrosoft Basic Dataに変更し、通常の外
 別プロセスによる同時更新やマウント変更を避けてください。ZIPは信頼できる配布元のSHA256SUMSと照合します。
 
 ```sh
-python3 tools/update-usb.py dist/candidate/musha-os-v0.2.0-x64-files.zip --volume /Volumes/MUSHA-OS --backup out/usb-backup
+python3 tools/update-usb.py dist/candidate/musha-os-v0.4.0-x64-files.zip --volume /Volumes/MUSHA-OS --backup out/usb-backup
 # 上で表示されたUUIDを確認してから。ここでは実行しません。
-python3 tools/update-usb.py dist/candidate/musha-os-v0.2.0-x64-files.zip --volume /Volumes/MUSHA-OS --backup out/usb-backup --apply --confirm-volume-uuid VERIFIED_UUID --eject
+python3 tools/update-usb.py dist/candidate/musha-os-v0.4.0-x64-files.zip --volume /Volumes/MUSHA-OS --backup out/usb-backup --apply --confirm-volume-uuid VERIFIED_UUID --eject
 ```
 
 dry-runで対象・変更・省略を表示。外付け物理USB・FAT32・512byteを確認し、
 内蔵／システム／不明媒体を拒否します。apply直前とeject直前に再識別。
 旧ファイルはホスト側に退避し、一時ファイルへの書込み・同期・照合後に置換します。
-レイアウト版1のみ対応。旧H19は既存EFI配置を移行入口として受け入れます。
+v0.4.0 はレイアウト版2、更新形式3です。
 無関係なデータの削除やGPT変更、媒体全容量のイメージ生成・転送・ハッシュ走査は行いません。
 失敗しても全量書込みへフォールバックしません。
 更新後はfile fsyncと同期・ファイル照合を行います。キャッシュを除いた検証が必要なら、
 一度安全に取り外し、再接続・再識別後、同じコマンドのdry-runで全payloadがskippedになることを確認します。
 この再接続・新ツールによる実USB更新は未検証です。
 
-通常ディレクトリでの試験（macOSで実施、Windows/Linuxは未実行）:
+通常ディレクトリでの試験:
 ```sh
-python3 tools/update-usb.py dist/candidate/musha-os-v0.2.0-x64-files.zip --volume out/test-volume --backup out/test-backup --test-directory
+python3 tools/update-usb.py dist/candidate/musha-os-v0.4.0-x64-files.zip --volume out/test-volume --backup out/test-backup --test-directory
 ```
 test-volumeには既存EFI配置が必要です。`--apply`で通常ディレクトリへ反映できます。
 物理媒体はテストモードに渡さないでください。
@@ -137,7 +104,7 @@ test-volumeには既存EFI配置が必要です。`--apply`で通常ディレク
 ## 復旧・制限
 
 FAT32の複数ファイル更新は停電に対して完全に原子的ではありません。
-失敗時はbackup/update-result.jsonのcompletedとerrorを確認し、ホスト側backupの旧EFIと
+失敗時はbackup/update-result.jsonのcompleted、removed_completed、backups、errorを確認し、ホスト側backupの旧EFIと
 変更済み旧ファイルを、対象を再識別したうえで元の相対位置へ戻して照合します。
 新規追加ファイルの削除は記録を確認して個別に判断し、ユーザーファイルを一括削除しません。
 USBがマウント不能なら更新を再試行せず、別媒体への救出と明示的な復旧作業へ分離します。

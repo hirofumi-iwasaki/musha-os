@@ -1,4 +1,4 @@
-# C SDK for Musha-OS 0.3.0 candidates
+# C SDK for Musha-OS 0.4.0 candidates
 
 ## English
 
@@ -31,7 +31,7 @@ To modify Hello, edit `examples/hello-c/main.c` and repeat. The linker emits a s
 
 Inside the OS repository the equivalent command is `python3 tools/check-sdk.py --c-only --sdk sdk --output out/sdk-c`. Omitting `--c-only` additionally performs repository Rust compile-only checks; it is not a Rust guest build. [ABI ledger](application-abi.md), [validation](boot-api-validation.md).
 
-NUC5/Ryzen development builds have owner-reported Hello success. **Mac external applications are currently unsupported because the development build does not recognize its storage.** Candidate cold-boot acceptance is pending. Published v0.2.0 assets remain unchanged.
+Choose a root ELF with Enter or use AUTORUN.ELF once at boot. See [application execution](external-app.md). Hardware acceptance is pending.
 
 ## 日本語
 
@@ -43,4 +43,4 @@ NUC5/Ryzen development builds have owner-reported Hello success. **Mac external 
 
 展開したSDKのルートで上記の`check-sdk.py --c-only`と`app-check.py`を実行してください。ホストで実行するのはネイティブの型配置検査のみです。生成された`hello-c.elf`を**AUTORUN.ELF**としてUSBの選択対象ファイルシステムのルートへ配置します。ゲストELFをmacOS等で直接実行しないでください。CMakeも同じ検証ビルドを呼び、`cmake build/checked/hello-c.elf`を生成します。サンプル変更は`examples/hello-c/main.c`を編集して再実行します。
 
-実行方法・64バイト～16MiB・5秒期限・画面出力・終了／例外・再起動による復帰は[外部アプリ手順](external-app.md)を参照してください。NUC5／Ryzenの開発版Hello成功は報告済みですが公開候補の冷間起動確認は残件です。**Macは開発版ストレージ未認識のため外部アプリ未対応**。公開済みv0.2.0配布物は不変です。
+一覧から ELF を Enter で起動できます。自動起動は起動ごとに 1 回です。[実行と復帰](external-app.md)を参照してください。候補の実機受入は未実施です。
