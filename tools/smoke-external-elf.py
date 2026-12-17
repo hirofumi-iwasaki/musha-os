@@ -22,10 +22,13 @@ def module(name):
     return result
 
 
-def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data'):
+def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data', *, second=False):
     """Use existing deterministic fixtures, append one root entry in a NEW file."""
+    if second and fmt != 'fat32':
+        raise ValueError('Second ELF requires FAT32')
     if fmt == 'fat32':
-        module('make-usb-image').create(path, efi, partition_type=partition_type)
+        if not second:
+            module('make-usb-image').create(path, efi, partition_type=partition_type)
         if payload is None:
             return
         with path.open('r+b') as f:
@@ -43,7 +46,7 @@ def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data')
                 struct.pack_into('<I', fat, n*4, n+1 if n+1<start+count else 0xfffffff)
             for at in (fat_start, fat_start+fat_sectors):
                 f.seek(at*512); f.write(fat)
-            entry = bytearray(32); entry[:11] = b'AUTORUN ELF'; entry[11] = 0x20
+            entry = bytearray(32); entry[:11] = b'SECOND  ELF' if second else b'AUTORUN ELF'; entry[11] = 0x20
             struct.pack_into('<H', entry, 20, start>>16)
             struct.pack_into('<HI', entry, 26, start&65535, len(payload) if declared is None else declared)
             f.seek(data*512); root = f.read(512)
@@ -116,7 +119,7 @@ def main():
     p.add_argument('--reference',type=Path,default=ROOT/'out/v3-gop-max-pixels',help='Verified viewer pixels for the selected GOP mode')
     p.add_argument('--boot-from-data', action='store_true', help='Boot FAT32 cases directly from the read-only GPT USB image')
     p.add_argument('--partition-type', choices=['basic-data','esp'], default='basic-data')
-    p.add_argument('--case',default='all',help='Functional cases by default; timing-16384/1048576/16777216 are explicit measurements')
+    p.add_argument('--case',default='all',help='Use mixed-return with an external-elf-probe EFI. Functional cases by default; timing-16384/1048576/16777216 are explicit measurements')
     p.add_argument('--extra-empty-xhci',action='store_true',help='Add an empty controller for attach-wait regression')
     p.add_argument('--diagnostic-timing',action='store_true',help='Require retained timing records; sequential diagnostics keep the normal lifecycle')
     p.add_argument('--hub-depth',type=int,choices=range(1,6),help='USB2 hub chain for the keyboard (Hello timing regression)')
@@ -144,6 +147,20 @@ def main():
             run(['clang',*flags,*(['-DEXTERNAL_OBSERVE_LOG'] if a.normal else []),'-DEXTERNAL_CASE='+str(number),'-c',ROOT/'sdk/tests/external-c.c','-o',obj])
             run([sysroot/'lib/rustlib'/host/'bin/rust-lld','-flavor','gnu','-static','--no-undefined','-T',ROOT/'sdk/linker/app.ld','-o',elf,*[built/(n+'.o') for n in ['crt0','libmusha','memory','note']],obj],linkenv)
             cases[name]=(elf.read_bytes(),'fat32','fault' if name.startswith('fault') else 'exit',42 if name=='exit-42' else 0)
+        if a.case == 'mixed-return':
+            if not a.efi or a.normal:
+                p.error('mixed-return requires --efi with debug output')
+            for name, first, launches, outcome, detail in [
+                ('aba', built/'hello-c.elf', 3, 0, 0),
+                ('fault-next', out/'fault-pf.elf', 2, 1, 14),
+            ]:
+                subprocess.run(['python3', ROOT/'tools/smoke-app-return.py', '--efi', a.efi.resolve(),
+                     '--qemu', a.qemu, '--firmware-dir', a.firmware_dir.resolve(),
+                     '--output', out/name, '--elf', first, '--second-exit42', out/'exit-42.elf',
+                     '--launches', str(launches), '--outcome', str(outcome), '--detail', str(detail)], check=True)
+                report['cases'].append(json.loads((out/name/'report.json').read_text()))
+                print('PASS mixed-return', name, flush=True)
+            return
         ph=struct.unpack_from('<Q',good,32)[0];headers=[ph+i*56 for i in range(struct.unpack_from('<H',good,56)[0])]
         loads=[h for h in headers if struct.unpack_from('<I',good,h)[0]==1];note=next(h for h in headers if struct.unpack_from('<I',good,h)[0]==4);off=struct.unpack_from('<Q',good,note+8)[0]
         for name,pos,fmt,value in [('bad-magic',0,'I',0),('wx',loads[0]+4,'I',7),('dynamic',loads[0],'I',2),('entry',24,'Q',0),('file-overflow',loads[0]+8,'Q',2**64-1),('note-version',off+24,'I',99),('note-permission',off+44,'Q',2),('overlap',loads[1]+16,'Q',struct.unpack_from('<Q',good,loads[0]+16)[0]),('missing-note',note,'I',0)]:

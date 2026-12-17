@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   macos-candidate:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
@@ -213,6 +213,10 @@ jobs:
           cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features qemu-debug
           cp target/x86_64-unknown-uefi/release/musha-boot.efi out/esp/EFI/BOOT/BOOTX64.EFI
           python3 tools/smoke-qemu.py --firmware-dir "$MUSHA_FIRMWARE_DIR" --case fat-corrupt --fat-fixture gpt
+      - name: Check mixed ELF launches and recovery after a page fault
+        run: |
+          cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features external-elf-probe
+          python3 tools/smoke-external-elf.py --case mixed-return --efi target/x86_64-unknown-uefi/release/musha-boot.efi --firmware-dir "$MUSHA_FIRMWARE_DIR" --output out/qemu-mixed-return
       - name: Build a fresh normal candidate (no publication)
         env:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
@@ -259,6 +263,8 @@ jobs:
             out/ci/offline-boundaries/*/*.log
             out/hid-memory/report.json
             out/hid-memory/*.s
+            out/qemu-mixed-return/**/report.json
+            out/qemu-mixed-return/*/debug.log
             out/qemu-*/debug.log
             out/qemu-*/qemu.log
             out/qemu-*/*.ppm
