@@ -1,7 +1,7 @@
 // Copyright 2026 Hirofumi Iwasaki
 // SPDX-License-Identifier: Apache-2.0
 use musha_framebuffer::metrics as grid;
-mod file;
+pub(super) mod file;
 mod hub;
 mod storage;
 use super::{Host, Registers, TRBS, dma_u64, publish, wait};

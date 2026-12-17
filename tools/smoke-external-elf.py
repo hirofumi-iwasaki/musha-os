@@ -22,10 +22,11 @@ def module(name):
     return result
 
 
-def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data'):
+def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data', extra=None):
     """Use existing deterministic fixtures, append one root entry in a NEW file."""
     if fmt == 'fat32':
-        module('make-usb-image').create(path, efi, partition_type=partition_type)
+        if not extra:
+            module('make-usb-image').create(path, efi, partition_type=partition_type)
         if payload is None:
             return
         with path.open('r+b') as f:
@@ -43,7 +44,7 @@ def fixture(path, efi, payload, fmt, declared=None, partition_type='basic-data')
                 struct.pack_into('<I', fat, n*4, n+1 if n+1<start+count else 0xfffffff)
             for at in (fat_start, fat_start+fat_sectors):
                 f.seek(at*512); f.write(fat)
-            entry = bytearray(32); entry[:11] = b'AUTORUN ELF'; entry[11] = 0x20
+            entry = bytearray(32); entry[:11] = extra or b'AUTORUN ELF'; entry[11] = 0x20
             struct.pack_into('<H', entry, 20, start>>16)
             struct.pack_into('<HI', entry, 26, start&65535, len(payload) if declared is None else declared)
             f.seek(data*512); root = f.read(512)
@@ -113,6 +114,7 @@ def main():
     p.add_argument('--reference',type=Path,default=ROOT/'out/v3-gop-max-pixels',help='Verified viewer pixels for the selected GOP mode')
     p.add_argument('--boot-from-data', action='store_true', help='Boot FAT32 cases directly from the read-only GPT USB image')
     p.add_argument('--partition-type', choices=['basic-data','esp'], default='basic-data')
+    p.add_argument('--resume', action='store_true', help='Check viewer continuation on debug EFI')
     p.add_argument('--case',default='all',help='Functional cases by default; timing-16384/1048576/16777216 are explicit measurements')
     p.add_argument('--extra-empty-xhci',action='store_true',help='Add an empty controller for attach-wait regression')
     p.add_argument('--diagnostic-timing',action='store_true',help='Require timing records; diagnostics-detail exits before network startup')
@@ -184,6 +186,8 @@ def main():
                 (d/'pixels.log').write_text(run(['python3','tools/smoke-normal-viewer.py','--firmware-dir',a.firmware_dir,'--qemu',a.qemu,'--boot-image',data,'--data-image',data,'--bootfile-absent','--reference',reference,'--output',d/'pixels'] + (['--resolution',a.resolution] if a.resolution else [])))
                 report['cases'].append({'case':name,'passed':True,'normal_efi_sha256':hashlib.sha256(normal.read_bytes()).hexdigest(),'reference':str(reference),'pixels':str(d/'pixels/result.json')});print('PASS external ELF '+name,flush=True);continue
             fixture(data,efi,payload,fmt,16777217 if name=='too-large' else None, partition_type=a.partition_type)
+            if a.resume and fmt=='fat32' and name in ('hello-fat32','fault-pf'):
+                fixture(data,efi,cases['exit-42'][0],fmt,extra=b'SECOND  ELF')
             if name=='duplicate':
                 with data.open('r+b') as f:
                     f.seek(2048*512);boot=f.read(512);root=(2048+32+2*struct.unpack_from('<I',boot,36)[0])*512
@@ -237,6 +241,52 @@ def main():
                                 if 'error' in response: raise RuntimeError(response)
                                 if 'return' in response: return
                         control('qmp_capabilities');removed=False;loading=False;attach_seen=None;added=False;hold_seen=None
+                        if a.resume:
+                            assert not a.normal and kind in ('exit','fault','reject')
+                            def wait_for(marker, start=0):
+                                while time.monotonic()<end:
+                                    trace=debug.read_text()
+                                    if marker in trace[start:]: return trace
+                                    if proc.poll() is not None: break
+                                    time.sleep(.05)
+                                raise RuntimeError('Missing '+marker+' '+trace[-900:])
+                            def key(code):
+                                control('send-key',{'keys':[{'type':'qcode','data':code}],'hold-time':40})
+                                time.sleep(.15)
+                            text=wait_for('VIEWER_RESTART')
+                            if kind=='reject':
+                                assert 'RING3_ELF_ENTERING' not in text and 'REJECT' in text
+                            else:
+                                assert text.index('XHCI_QUIESCED DMA_DISABLED') < text.index('RING3_ELF_ENTERING') < text.index('C3_RECLAIMED')
+                                assert 'NET_QUIESCED DMA_DISABLED' in text
+                                if kind=='fault':
+                                    assert 'C3_APP_FAULT VECTOR=' in text
+                                else:
+                                    assert f'RING3_ELF_EXIT_STATUS={detail:016X}' in text
+                            if name!='hello-no-keyboard':
+                                text=wait_for('VIEWER_FRAME LIST')
+                                assert text.count('VIEWER_RESTART')==1
+                                control('screendump',{'filename':str(d/'returned.ppm')})
+                                launches = {
+                                    'hello-fat32': [('end',42),('down',0)],
+                                    'hello-exfat': [('end',0)],
+                                    'fault-pf': [('end',42)],
+                                }.get(name, [])
+                                for n,(button,status) in enumerate(launches,1):
+                                    start=len(text)
+                                    key(button)
+                                    wait_for('VIEWER_FRAME LIST',start)
+                                    key('ret')
+                                    wait_for('VIEWER_LAUNCH',start)
+                                    trace=wait_for('C3_RECLAIMED',start)
+                                    assert f'RING3_ELF_EXIT_STATUS={status:016X}' in trace[start:]
+                                    text=wait_for('VIEWER_FRAME LIST',trace.rindex('C3_RECLAIMED'))
+                                    assert text.count('VIEWER_RESTART')==n+1
+                                    assert 'NET_FAILED' not in text and 'XHCI_FAILED' not in text
+                            assert before==hashlib.sha256(data.read_bytes()).hexdigest()
+                            report['cases'].append({'case':name,'passed':True,'resume':True})
+                            print('PASS resume '+name,flush=True)
+                            continue
                         while time.monotonic()<end:
                             text=debug.read_text()
                             if hotplug is not None:
@@ -254,7 +304,7 @@ def main():
                                 control('screendump',{'filename':str(d/'screen.ppm')})
                                 shown='\n'.join(screen_rows(d/'screen.ppm'))
                                 if any(x in shown for x in ['AUTORUN.ELF exited:', 'AUTORUN.ELF faulted', 'AUTORUN.ELF rejected:']): break
-                            if text.endswith('\n') and any(x in text for x in ['EXTERNAL_APP_EXIT','EXCEPTION VECTOR=','EXTERNAL_ELF_REJECT','RING3_REJECT']): break
+                            if text.endswith('\n') and any(x in text for x in ['EXTERNAL_APP_EXIT','C3_APP_FAULT','EXCEPTION VECTOR=','EXTERNAL_ELF_REJECT','RING3_REJECT']): break
                             if proc.poll() is not None: raise RuntimeError((d/'qemu.log').read_text())
                             time.sleep(.02)
                         else: raise RuntimeError('Timeout '+text)

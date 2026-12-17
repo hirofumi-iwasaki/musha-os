@@ -185,3 +185,35 @@ fn interruption_while_request_is_pending_never_publishes_ready() {
     );
     assert_eq!(out, [0; 64]);
 }
+
+#[test]
+fn selected_file_uses_session_id_and_never_falls_back_to_autorun() {
+    let entries = [entry("OTHER.ELF", 64), entry("AUTORUN.ELF", 64)];
+    let mut files = Files::new();
+    files.mount(Format::Fat32, &entries).unwrap();
+    let id = files
+        .list_next(&mut files.list_begin().unwrap())
+        .unwrap()
+        .unwrap()
+        .0;
+    let mut output = [0; 64];
+    let mut reader = Reader::selected(id);
+    assert_eq!(reader.step(&mut files, &mut output, 0), State::Reading);
+    let request = files.take_request().unwrap();
+    assert_eq!(request.index(), 0);
+    assert!(files.complete(request, Ok(&[42; 64])));
+    reader.step(&mut files, &mut output, 1);
+    assert_eq!(reader.step(&mut files, &mut output, 2), State::Ready(64));
+    assert_eq!(output, [42; 64]);
+    files.disconnect();
+    files.mount(Format::Fat32, &entries).unwrap();
+    assert_eq!(
+        Reader::selected(id).step(&mut files, &mut output, 3),
+        State::Rejected(Rejection::Interrupted)
+    );
+    assert_eq!(
+        Reader::viewer().step(&mut files, &mut output, 4),
+        State::Absent
+    );
+    assert!(files.take_request().is_none());
+}

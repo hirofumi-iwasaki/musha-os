@@ -44,10 +44,17 @@ fn launch(
     *initialized = true;
     Ok(())
 }
-pub(crate) fn run(arena: &mut [u8], info: &crate::BootInfo) -> Result<(), Error> {
+pub(crate) fn run(
+    arena: &mut [u8],
+    info: &crate::BootInfo,
+    previous: Option<(u64, u64)>,
+) -> Result<(), Error> {
     // Framebuffer, cached file and arena have a single application owner.
     let mut ctx = unsafe { Context::new(arena, info.framebuffer) }?;
     let mut app = Diagnostic::new();
+    if let Some(result) = previous {
+        app.viewer.completed(result);
+    }
     let mut initialized = false;
     let mut network = None;
     let mut steps = 0u64;
@@ -70,6 +77,9 @@ pub(crate) fn run(arena: &mut [u8], info: &crate::BootInfo) -> Result<(), Error>
                     #[cfg(external_app)]
                     {
                         let now = time.now().map_err(|_| "APP INPUT ERROR")?;
+                        if let Some(id) = app.viewer.take_launch() {
+                            crate::external::select(id);
+                        }
                         match crate::external::step(files, now, info.framebuffer) {
                             musha_api::bootfile::State::Absent => {
                                 if cfg!(feature = "diagnostics-detail") {
@@ -79,7 +89,9 @@ pub(crate) fn run(arena: &mut [u8], info: &crate::BootInfo) -> Result<(), Error>
                                     crate::debug(b"MUSHA: DIAGNOSTIC_HOLD ELF_ABSENT\n");
                                     return Ok(true);
                                 }
-                                app.viewer.bootfile_absent();
+                                if previous.is_none() {
+                                    app.viewer.bootfile_absent();
+                                }
                                 launch(&mut app, &mut ctx, &mut time, &mut initialized)
                                     .map_err(|_| "APP INPUT ERROR")?;
                             }

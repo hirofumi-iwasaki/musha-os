@@ -18,6 +18,12 @@ fn fixture_size(case: &str, size: usize) -> Vec<u8> {
     );
     out.stdout
 }
+fn readme() -> Vec<u8> {
+    let out=Command::new("python3").current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools"))
+        .args(["-c","from distribution import current_readme; import sys; sys.stdout.buffer.write(current_readme())"]).output().unwrap();
+    assert!(out.status.success());
+    out.stdout
+}
 fn normal() -> Vec<u8> {
     static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
     IMAGE.get_or_init(|| fixture("normal")).clone()
@@ -88,7 +94,7 @@ fn listing_and_chunked_contents_match_independent_payloads() {
     assert_eq!(
         names,
         [
-            "DIAGNOSE.TXT",
+            "README.TXT",
             "FRAGMENT.BIN",
             "Long name for exFAT test.txt",
             "EMPTY.TXT",
@@ -100,7 +106,7 @@ fn listing_and_chunked_contents_match_independent_payloads() {
     let mut tail = b"valid".to_vec();
     tail.resize(700, 0);
     let expected = [
-        b"Hello Musha-OS!\n".to_vec(),
+        readme(),
         fragment,
         b"Long file name\n".to_vec(),
         vec![],
@@ -233,7 +239,7 @@ fn invalid_name_hash_and_valid_length() {
         assert_eq!(mount_result(&image), Err(Error::Corrupt));
     }
     let mut image = normal();
-    put64(&mut image, file + 40, 17);
+    put64(&mut image, file + 40, readme().len() as u64 + 1);
     set_sum(&mut image, file);
     assert_eq!(mount_result(&image), Err(Error::Corrupt));
 }
@@ -321,7 +327,7 @@ fn sectors_4096_and_explicit_partition_region() {
     let mut fs = FileSystem::mount(6208, 512, 2048, 4160, reader(&disk), &mut w).unwrap();
     let mut b = [0; 16];
     assert_eq!(fs.read_at(0, 0, &mut b), Ok(16));
-    assert_eq!(&b, b"Hello Musha-OS!\n");
+    assert_eq!(&b, &readme()[..16]);
 }
 #[test]
 fn root_budget_stops_long_allocation_chain() {
@@ -483,7 +489,7 @@ fn discover_result(d: &[u8], size: usize) -> Result<(), Error> {
     let mut fs = FileSystem::discover((d.len() / size) as u64, size, reader(d), &mut w)?;
     let mut bytes = [0; 16];
     assert_eq!(fs.read_at(0, 0, &mut bytes), Ok(16));
-    assert_eq!(&bytes, b"Hello Musha-OS!\n");
+    assert_eq!(&bytes, &readme()[..16]);
     Ok(())
 }
 #[test]
@@ -723,7 +729,7 @@ fn mixed_esp_and_exfat_prefers_exfat_and_rejects_fat32_discovery() {
     let mut output = [0xcc; 4096];
     let mut read = reader(&disk);
     assert_eq!(
-        musha_fs::read_root(blocks as u64, 512, b"DIAGNOSETXT", &mut output, &mut read),
+        musha_fs::read_root(blocks as u64, 512, b"README  TXT", &mut output, &mut read),
         Err(Error::Unsupported)
     );
     // Explicit mounting still verifies that the FAT32 fixture itself is valid.
@@ -736,10 +742,7 @@ fn mixed_esp_and_exfat_prefers_exfat_and_rejects_fat32_discovery() {
     )
     .unwrap();
     let n = fs.read_at(0, 0, &mut output).unwrap();
-    let mut expected = b"Hello Musha-OS!\n".to_vec();
-    for _ in 0..45 {
-        expected.extend_from_slice(b"FAT32 file read over USB.\n");
-    }
+    let expected = readme();
     assert_eq!(&output[..n], expected);
 }
 

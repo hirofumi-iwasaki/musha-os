@@ -27,6 +27,8 @@ def safe_path(root,name):
                 if child.name.casefold()==part.casefold() and child.name!=part:
                     raise ValueError('Case alias in destination')
         parent=parent/part
+        if parent!=dest and parent.exists() and not parent.is_dir():
+            raise ValueError('Non-directory in destination path')
     return dest
 
 def mac_identity(root):
@@ -50,17 +52,23 @@ def update(package,root,backup,apply=False,identity=None):
     manifest,payload=read_zip(package)
     if not safe_path(root,'EFI/BOOT/BOOTX64.EFI').is_file(): raise ValueError('Existing Musha FAT32 installation required')
     state=safe_path(root,'musha-install.json')
-    if state.exists():
+    modern=manifest['schema']==3
+    if not modern and state.exists():
         old=json.loads(state.read_text())
         if old.get('layout_version')!=manifest['layout_version']: raise ValueError('Installed layout incompatible')
-    # Store the verified manifest itself alongside its managed payload.
-    payload=dict(payload, **{'update-manifest.json':json_bytes(manifest)})
+    # Only legacy packages install a receipt and manifest.
+    if not modern: payload=dict(payload, **{'update-manifest.json':json_bytes(manifest)})
     expected={n:hashlib.sha256(b).hexdigest() for n,b in payload.items()}
     retired={n:safe_path(root,n) for n in manifest.get('retired_files',[])}
     removed=[n for n,p in retired.items() if p.exists()]
     targets={name:safe_path(root,name) for name in payload}
     changed=[n for n,d in targets.items() if not d.exists() or digest(d)!=expected[n]]
-    plan={'version':manifest['version'],'layout_version':1,'changed':changed,'skipped':[n for n in payload if n not in changed], 'completed':[], 'removed':removed, 'removed_completed':[], 'verified-files':{}, 'applied':False}
+    if modern:
+        for name in changed+removed:
+            d=safe_path(root,name)
+            if d.exists() and digest(d)!=manifest['previous'].get(name):
+                raise ValueError('Locally modified managed file: '+name)
+    plan={'version':manifest['version'],'layout_version':manifest['layout_version'],'changed':changed,'skipped':[n for n in payload if n not in changed], 'completed':[], 'removed':removed, 'removed_completed':[], 'verified-files':{}, 'applied':False}
     before=identity(root) if identity else None
     plan['target']=before
     if identity:
@@ -83,14 +91,16 @@ def update(package,root,backup,apply=False,identity=None):
     if shutil.disk_usage(root).free < sum(len(payload[n]) for n in changed)+1024**2: raise ValueError('Insufficient free space')
     backup.mkdir(parents=True)
     # Save every old file before making the first destination change.
-    for name in changed+removed+(['musha-install.json'] if state.exists() else []):
+    for name in changed+removed+(['musha-install.json'] if not modern and state.exists() else []):
         d=safe_path(root,name)
         if d.exists():
             b=backup/name; b.parent.mkdir(parents=True,exist_ok=True); shutil.copyfile(d,b)
             if digest(b)!=digest(d): raise ValueError('Backup mismatch')
+            if modern and digest(b)!=manifest['previous'].get(name):
+                raise ValueError('Managed file changed during backup: '+name)
             with b.open('rb') as f: os.fsync(f.fileno())
     plan['backups']={n:{'bytes':(backup/n).stat().st_size,'sha256':digest(backup/n)}
-                     for n in changed+removed+(['musha-install.json'] if state.exists() else []) if (backup/n).is_file()}
+                     for n in changed+removed+(['musha-install.json'] if not modern and state.exists() else []) if (backup/n).is_file()}
     report=backup/'update-result.json'
     def save(): report.write_bytes(json_bytes(plan))
     save()
@@ -103,11 +113,16 @@ def update(package,root,backup,apply=False,identity=None):
                 with os.fdopen(fd,'wb') as f: f.write(payload[name]); f.flush(); os.fsync(f.fileno())
                 if digest(Path(tmp))!=expected[name]: raise ValueError('Staging mismatch')
                 safe_path(root,name)
+                if modern and (digest(d) if d.exists() else None)!=plan['backups'].get(name,{}).get('sha256'):
+                    raise ValueError('Destination changed after backup')
                 os.replace(tmp,d)
                 if digest(d)!=expected[name]: raise ValueError('Readback mismatch')
             finally:
                 if os.path.exists(tmp): os.unlink(tmp)
             plan['completed'].append(name); save()
+        for name in targets:
+            if digest(safe_path(root,name))!=expected[name]:
+                raise ValueError('Readback before retirement failed')
         for name in removed:
             if identity and identity(root)!=before: raise ValueError('Device identity changed')
             d=safe_path(root,name)
@@ -116,12 +131,17 @@ def update(package,root,backup,apply=False,identity=None):
             d.unlink()
             plan['removed_completed'].append(name); save()
         verify()
-        state.write_bytes(json_bytes({'layout_version':1,'version':manifest['version'],'commit':manifest['commit']}))
-        with state.open('rb') as f: os.fsync(f.fileno())
+        if not modern:
+            state.write_bytes(json_bytes({'layout_version':1,'version':manifest['version'],'commit':manifest['commit']}))
+            with state.open('rb') as f: os.fsync(f.fileno())
         if hasattr(os,'sync'): os.sync()
         plan['applied']=True; save()
     except Exception as e:
-        plan['error']=str(e); save(); raise
+        plan['error']=str(e)
+        plan['recovery']='Verify the volume and backup hashes. Restore backed-up paths from this directory. Review newly added paths in completed before removal.'
+        save()
+        print('Update interrupted. See '+str(report)+' for completed operations and recovery.',file=sys.stderr)
+        raise
     return plan
 
 if __name__=='__main__':

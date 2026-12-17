@@ -8,7 +8,7 @@ import pathlib
 import struct
 import uuid
 import zlib
-from distribution import usb_readme
+from distribution import usb_readme, documents
 
 SECTOR = 512
 ENTRIES = 128
@@ -17,7 +17,7 @@ ARRAY_SECTORS = ENTRIES * ENTRY_SIZE // SECTOR
 ESP_GUID = uuid.UUID('c12a7328-f81f-11d2-ba4b-00a0c93ec93b').bytes_le
 BASIC_DATA_GUID = uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').bytes_le
 PARTITION_TYPES = {'basic-data': BASIC_DATA_GUID, 'esp': ESP_GUID}
-PAYLOAD = b'Hello Musha-OS!\n'
+
 
 def gpt_tables(blocks, first, last, seed, partition_type='basic-data'):
     """Return MBR, primary/backup headers and the identical entry arrays."""
@@ -112,7 +112,7 @@ def create(output, efi, size_mib=64, size_bytes=None, partition_type='basic-data
         return result
     root = bytearray(SECTOR)
     root[:32] = entry(b'EFI        ', 0x10, 3)
-    root[32:64] = entry(b'DIAGNOSETXT', 0x20, text_cluster, len(PAYLOAD))
+    root[32:64] = entry(b'DOCS       ', 0x10, text_cluster)
     root[64:96] = entry(b'README  TXT', 0x20, readme_start, len(readme))
     def directory(cluster, parent, child):
         result = bytearray(SECTOR)
@@ -120,6 +120,50 @@ def create(output, efi, size_mib=64, size_bytes=None, partition_type='basic-data
         result[32:64] = entry(b'..         ', 0x10, parent)
         result[64:96] = child
         return result
+    # The fixed license tree has one directory cluster per level. Encode
+    # lowercase and long names as VFAT entries with unique short aliases.
+    tree = {}
+    for path, contents in documents().items():
+        node = tree
+        *parents, leaf = path.split('/')[1:]
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[leaf] = contents
+    next_free = readme_start + readme_count
+    extra = {}
+    def populate(node, current, parent):
+        nonlocal next_free
+        records = entry(b'.          ', 0x10, current) + entry(b'..         ', 0x10, parent)
+        for number, (name, value) in enumerate(sorted(node.items()), 1):
+            folder = isinstance(value, dict)
+            size = 0 if folder else len(value)
+            first_cluster = next_free
+            next_free += max(1, (size + cluster_bytes - 1) // cluster_bytes)
+            if next_free > clusters + 2:
+                raise ValueError('Documents exceed volume capacity')
+            for c in range(first_cluster, next_free):
+                set_fat(c, c+1 if c+1 < next_free else 0x0fffffff)
+            if folder:
+                populate(value, first_cluster, current)
+            else:
+                extra[first_cluster] = value
+            short = name if len(name)<=8 and name.isupper() else name[:6].upper()+'~'+str(number)
+            alias = short.encode('ascii').ljust(11)
+            if short != name:
+                checksum = 0
+                for byte in alias:
+                    checksum = (((checksum & 1)<<7) + (checksum>>1) + byte) & 255
+                units = list(map(ord,name)) + [0]
+                units += [0xffff] * (-len(units)%13)
+                for i in reversed(range(len(units)//13)):
+                    seq = (i+1) | (0x40 if (i+1)*13 == len(units) else 0)
+                    chars = struct.pack('<13H', *units[i*13:i*13+13])
+                    records += struct.pack('<B10sBBB12sH4s',seq,chars[:10],15,0,checksum,chars[10:22],0,chars[22:])
+            records += entry(alias, 0x10 if folder else 0x20, first_cluster, size)
+        if len(records)>cluster_bytes:
+            raise ValueError('Document directory too large')
+        extra[current] = records
+    populate(tree, text_cluster, 0)
     boot = bytearray(SECTOR)
     boot[:3] = b'\xeb\x58\x90'; boot[3:11] = b'MUSHA-OS'
     struct.pack_into('<H', boot, 11, SECTOR); boot[13] = spc
@@ -151,7 +195,8 @@ def create(output, efi, size_mib=64, size_bytes=None, partition_type='basic-data
         write(data_start + spc, directory(3, 0, entry(b'BOOT       ', 0x10, 4)))
         write(data_start + 2 * spc, directory(4, 3, entry(b'BOOTX64 EFI', 0x20, file_start, len(executable))))
         write(data_start + (file_start - 2) * spc, executable.ljust(efi_count * cluster_bytes, b'\0'))
-        write(data_start + (text_cluster - 2) * spc, PAYLOAD.ljust(SECTOR, b'\0'))
+        for c, data in extra.items():
+            write(data_start + (c - 2) * spc, data)
         write(data_start + (readme_start - 2) * spc, readme.ljust(readme_count * cluster_bytes, b'\0'))
     return pathlib.Path(output)
 

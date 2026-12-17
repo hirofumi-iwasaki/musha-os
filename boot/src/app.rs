@@ -11,7 +11,7 @@ pub(crate) const VIEWER: bool = (!cfg!(feature = "qemu-debug")
 pub(crate) struct Diagnostic {
     pub(crate) viewer: musha_viewer::Viewer,
     #[cfg(any(feature = "live-file-probe", feature = "file-app-probe"))]
-    pub(crate) stream: stream_probe::Scan,
+    stream: stream_probe::Scan,
     pub(crate) page: usize,
     pub(crate) complete: bool,
     pub(crate) writing: bool,
@@ -37,7 +37,7 @@ impl Diagnostic {
             return Ok(());
         }
         if self.file_handle.is_none() {
-            match ctx.file_open("/DIAGNOSE.TXT") {
+            match ctx.file_open("/README.TXT") {
                 Ok(handle) => self.file_handle = Some(handle),
                 Err(Error::Again) => return Ok(()),
                 Err(Error::NotFound | Error::Unsupported | Error::Io) => {

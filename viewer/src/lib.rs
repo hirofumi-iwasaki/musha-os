@@ -22,12 +22,14 @@ pub enum View {
 }
 #[derive(Clone, Copy)]
 struct Item {
+    elf: bool,
     id: Option<Id>,
     bytes: u64,
     name: Text<48>,
 }
 impl Item {
     const EMPTY: Self = Self {
+        elf: false,
         id: None,
         bytes: 0,
         name: Text::new(),
@@ -90,6 +92,8 @@ pub struct Viewer {
     error: Option<Error>,
     ended: bool,
     keyboard_missing: bool,
+    launch: Option<Id>,
+    result: Option<(u64, u64)>,
     bootfile_absent: bool,
     handle: Option<Handle>,
     closing: bool,
@@ -125,6 +129,8 @@ impl Viewer {
             error: None,
             ended: false,
             keyboard_missing: false,
+            launch: None,
+            result: None,
             bootfile_absent: false,
             handle: None,
             closing: false,
@@ -140,6 +146,13 @@ impl Viewer {
         }
     }
     /// Set only after the boot-file reader reports State::Absent, never on I/O failure.
+    pub fn take_launch(&mut self) -> Option<Id> {
+        self.launch.take()
+    }
+    pub fn completed(&mut self, result: (u64, u64)) {
+        self.result = Some(result);
+        self.repaint();
+    }
     pub fn bootfile_absent(&mut self) {
         if !self.bootfile_absent {
             self.bootfile_absent = true;
@@ -219,6 +232,9 @@ impl Viewer {
                     0x4e => self.selected = (self.selected + ROWS).min(self.count - 1),
                     0x4a => self.selected = 0,
                     0x4d => self.selected = self.count - 1,
+                    0x28 if self.items[self.selected].elf => {
+                        self.launch = self.items[self.selected].id;
+                    }
                     0x28 => {
                         self.load(0, now);
                     }
@@ -321,6 +337,11 @@ impl Viewer {
                         let _ = name.write_char('~');
                     }
                     self.items[self.count] = Item {
+                        elf: full
+                            .as_str()
+                            .as_bytes()
+                            .last_chunk::<4>()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case(b".elf")),
                         id: Some(id),
                         bytes: entry.bytes,
                         name,
@@ -433,7 +454,7 @@ impl Viewer {
             3 => {
                 let _ = write!(
                     out,
-                    "Up/Down select   Enter open   PgUp/PgDn page   Esc back   Q quit"
+                    "Up/Down select   Enter open/run   PgUp/PgDn page   Esc back   Q quit"
                 );
             }
             4 if self.count > 0 => {
@@ -452,6 +473,15 @@ impl Viewer {
             }
             7 => {
                 let _ = match self.view {
+                    View::List | View::Catalog | View::Unavailable if self.result.is_some() => {
+                        match self.result.unwrap() {
+                            (0, status) => {
+                                write!(out, "Application exited: status {}", status as i32)
+                            }
+                            (1, v) => write!(out, "Application fault: vector {}", v),
+                            _ => out.write_str("Application rejected. Check the ELF and media."),
+                        }
+                    }
                     View::Unavailable => out.write_str(if self.keyboard_missing {
                         "USB keyboard not detected. Connect one, then restart."
                     } else if self.ended {
@@ -646,6 +676,28 @@ mod tests {
             }
         }
         panic!("no page: {:?}", v.view());
+    }
+    #[test]
+    fn elf_extension_uses_full_name_and_preserves_text_viewing() {
+        let entries = [
+            entry(
+                "a very long file whose preview is shortened in the list.ElF",
+                64,
+            ),
+            entry("NOT.ELF.txt", 4),
+        ];
+        let mut files = Files::new();
+        files.mount(Format::Exfat, &entries).unwrap();
+        let mut viewer = Viewer::new();
+        catalog(&mut viewer, &mut files);
+        viewer.key(0x28, 0);
+        assert!(viewer.take_launch().is_some());
+        assert!(viewer.take_launch().is_none());
+        viewer.key(0x51, 1);
+        viewer.key(0x28, 2);
+        assert!(viewer.take_launch().is_none());
+        page(&mut viewer, &mut files, &[&[], b"text"]);
+        assert_eq!(viewer.data(), b"text");
     }
     #[test]
     fn page_forward_backward_last_and_empty() {

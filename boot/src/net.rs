@@ -14,6 +14,7 @@ static BDF: AtomicU32 = AtomicU32::new(u32::MAX);
 static USB_BDF: AtomicU32 = AtomicU32::new(u32::MAX);
 unsafe extern "C" {
     fn musha_lwip_init(mac: *const u8) -> i32;
+    fn musha_lwip_stop();
     fn musha_lwip_poll(ms: u32);
     fn musha_lwip_input(bytes: *const u8, length: u16) -> i32;
     fn musha_lwip_tx(bytes: *mut u8, capacity: u16) -> i32;
@@ -386,6 +387,9 @@ impl Session {
             crate::stop();
         }
         crate::diagnostics::net_stage("STOPPED DMA DISABLED");
+        unsafe {
+            musha_lwip_stop();
+        }
         self.stopped = true;
         BDF.store(u32::MAX, Ordering::Relaxed);
         crate::debug(b"MUSHA: NET_QUIESCED DMA_DISABLED\n");

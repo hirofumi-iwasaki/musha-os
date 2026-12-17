@@ -72,7 +72,7 @@ class ImageTests(unittest.TestCase):
                 return bytes(result[:length])
             root = read(data_start)
             self.assertEqual(root[:11], b'EFI        ')
-            self.assertEqual(file_from_entry(root[32:64]), usb.PAYLOAD)
+            self.assertEqual(root[32:43], b'DOCS       ')
             efi_dir = read(data_start + 1)
             self.assertEqual(efi_dir[64:75], b'BOOT       ')
             boot_dir = read(data_start + 2)

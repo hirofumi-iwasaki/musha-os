@@ -74,8 +74,9 @@ def inspect(f, size):
         return bytes(b[:length])
     root=struct.unpack_from('<I',boot,44)[0]
     ec,_=find(root,b'EFI        '); bc,_=find(ec,b'BOOT       ')
-    efi=file(*find(bc,b'BOOTX64 EFI')); text=file(*find(root,b'DIAGNOSETXT'))
-    if text!=b'Hello Musha-OS!\n': raise ValueError('DIAGNOSE.TXT mismatch')
+    efi=file(*find(bc,b'BOOTX64 EFI')); text=file(*find(root,b'README  TXT'))
+    from distribution import usb_readme
+    if text!=usb_readme(text.split()[1].decode('ascii')): raise ValueError('README.TXT mismatch')
     return {'first':first,'last':last,'efi_sha256':hashlib.sha256(efi).hexdigest(),'efi':efi,'headers':headers,'array':a,'mbr':m}
 
 def adjust(source, output, capacity, sector_size=512, apply=False):
@@ -87,7 +88,7 @@ def adjust(source, output, capacity, sector_size=512, apply=False):
         raise ValueError('Output must be a NEW regular file, never a device')
     with source.open('rb') as src:
         layout=inspect(src,MIN)
-        plan={'capacity':capacity,'sector_bytes':512,'layout_version':1,'write_ranges':[[0,MIN-33*S],[capacity-33*S,33*S]],'efi_sha256':layout['efi_sha256'],'applied':apply}
+        plan={'capacity':capacity,'sector_bytes':512,'layout_version':2,'write_ranges':[[0,MIN-33*S],[capacity-33*S,33*S]],'efi_sha256':layout['efi_sha256'],'applied':apply}
         if not apply: return plan
         n=capacity//S
         m=bytearray(layout['mbr']); struct.pack_into('<I',m,458,min(n-1,0xffffffff))

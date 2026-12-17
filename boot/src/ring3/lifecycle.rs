@@ -11,7 +11,8 @@ const MSRS: [u32; 7] = [
     0xc0000080, 0xc0000081, 0xc0000082, 0xc0000084, 0xc0000100, 0xc0000101, 0xc0000102,
 ];
 
-pub fn run(arena: &mut [u8], info: &crate::BootInfo) {
+pub fn run(arena: &mut [u8], info: &crate::BootInfo) -> (u64, u64) {
+    let mut result = (0, 0);
     unsafe {
         let flags: u64;
         let cr0: u64;
@@ -33,7 +34,7 @@ pub fn run(arena: &mut [u8], info: &crate::BootInfo) {
         if snapshot.save().is_err() {
             crate::stop();
         }
-        for attempt in 0..3 {
+        for attempt in 0..if cfg!(external_app) { 1 } else { 3 } {
             super::SEEN_QUERY = false;
             DETAIL = 0;
             ACTIVE = true;
@@ -41,6 +42,7 @@ pub fn run(arena: &mut [u8], info: &crate::BootInfo) {
             // the application arena. finish never returns to the abandoned Rust frames.
             let outcome = invoke(arena.as_mut_ptr(), arena.len(), info);
             ACTIVE = false;
+            result = (outcome, DETAIL);
             if snapshot.restore().is_err() {
                 crate::stop();
             }
@@ -74,6 +76,7 @@ pub fn run(arena: &mut [u8], info: &crate::BootInfo) {
         }
         crate::debug(b"MUSHA: C3_OS_RESUMED\n");
     }
+    result
 }
 #[unsafe(naked)]
 unsafe extern "win64" fn invoke(
