@@ -553,6 +553,9 @@ pub(crate) fn run_session(
         "RUN SESSION RESULT {}",
         result.err().unwrap_or("OK")
     ));
+    if result != Err("QUIESCE FAILED") {
+        usb::file::release_after_stop();
+    }
     if crate::app::VIEWER {
         return result;
     }

@@ -2,8 +2,8 @@
 # Copyright 2026 Hirofumi Iwasaki
 # SPDX-License-Identifier: Apache-2.0
 """Verify concurrent keyboard, cached file reads and actual NIC traffic."""
+from distribution import current_readme
 import argparse, pathlib, socket, struct, subprocess, time, shutil, json, hashlib
-from distribution import usb_readme
 parser=argparse.ArgumentParser()
 parser.add_argument('--qemu',default='qemu-system-x86_64')
 parser.add_argument('--firmware-dir',required=True)
@@ -309,25 +309,21 @@ with (out/'qemu.log').open('w') as err:
     assert text.rindex('LIVE_STORAGE_WAIT') < text.index('APP_KEY_DOWN=0000000000000029') < text.index('STORAGE_RELEASED') < text.rindex('XHCI_QUIESCED')
     print('PASS: live READ(10) data hash, key/UDP progress while pending, Esc during DATA, slot release and DMA stop')
   if a.live_file:
-   expected=b'Hello Musha-OS!\n';h=0xcbf29ce484222325
+   expected=current_readme();h=0xcbf29ce484222325
    for byte in expected:h=((h^byte)*0x100000001b3)&0xffffffffffffffff
    assert f'LIVE_FILE_API_OK BYTES={len(expected):016X} HASH={h:016X}' in text
    begin=text.index('LIVE_FILE_REQUEST');done=text.index('LIVE_FILE_API_OK')
-   payloads=[('DIAGNOSE.TXT',expected)]
+   payloads=[('README.TXT',expected)]
    if a.exfat_boot_image:
     payloads += [('FRAGMENT.BIN',bytes(range(256))*5+b'end'),('Long name for exFAT test.txt',b'Long file name\n'),('EMPTY.TXT',b''),('ZEROTAIL.BIN',b'valid'+b'\0'*695)]
-   else:
-    # make-usb-image.py includes the versioned README as the second root file.
-    # Keep exact name/content/count/request checks; do not ignore extra entries.
-    payloads.append(('README.TXT',usb_readme((root/'VERSION').read_text().strip())))
    requests=0
    for index,(name,payload) in enumerate(payloads):
     digest=0xcbf29ce484222325
     for byte in payload:digest=((digest^byte)*0x100000001b3)&0xffffffffffffffff
     assert f'LIVE_FILE_ENTRY_OK INDEX={index:016X} BYTES={len(payload):016X} HASH={digest:016X}' in text
     assert 'LIVE_FILE_NAME '+''.join(f'{ord(c):016X}' for c in name) in text
-    chunk=7 if index==0 else 512
-    requests+=(len(payload)+chunk-1)//chunk
+    # The first sector of README is split into 7 and 505 bytes.
+    requests+=(len(payload)+511)//512 + int(index==0 and len(payload)>7)
    assert text.count('LIVE_FILE_ENTRY_OK')==len(payloads)
    assert text[begin:done].count('LIVE_FILE_REQUEST') == requests + int(a.file_close), 'missing split requests'
    if a.file_close:

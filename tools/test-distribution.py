@@ -32,7 +32,7 @@ class DistributionTests(unittest.TestCase):
     def package(self):
         return release.stage(self.root/'release',self.efi,self.prov)
     def zip(self,payload=None):
-        p=self.root/'update.zip'; make_zip(p,payload or {'EFI/BOOT/BOOTX64.EFI':self.efi.read_bytes(),'DIAGNOSE.TXT':b'text'},f'{VERSION}',self.prov); return p
+        p=self.root/'update.zip'; make_zip(p,payload or {'EFI/BOOT/BOOTX64.EFI':self.efi.read_bytes(),'DIAGNOSE.TXT':b'text'},'0.3.0',dict(self.prov,tag='v0.3.0')); return p
     def volume(self):
         p=self.root/'volume'; (p/'EFI/BOOT').mkdir(parents=True); (p/'EFI/BOOT/BOOTX64.EFI').write_bytes(b'old'); (p/'user.txt').write_bytes(b'keep'); return p
     def test_image_zip_payload_and_manifest(self):
@@ -43,10 +43,12 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(inspected['efi'],self.efi.read_bytes()); self.assertEqual(payload['EFI/BOOT/BOOTX64.EFI'],inspected['efi'])
         self.assertEqual(payload['README.TXT'], usb_readme(VERSION))
         self.assertIn('README.TXT', m['payload'])
-        self.assertEqual(m['update_schema'],2)
-        self.assertEqual(m['retired_files'],['MUSHA.TXT'])
+        self.assertEqual(m['update_schema'],3)
+        self.assertEqual(m['layout_version'],um['layout_version'])
+        self.assertEqual(um['layout_version'],2)
+        self.assertIn('DIAGNOSE.TXT',m['retired_files'])
         self.assertEqual(m['image_uncompressed'],{'bytes':len(image),'sha256':hashlib.sha256(image).hexdigest()})
-        for name in ['LICENSE','NOTICE','third_party/lwip/COPYING','third_party/freebsd-e1000/COPYING','third_party/freebsd-apple-bce/COPYING','third_party/r-efi/AUTHORS']: self.assertIn(name,payload)
+        for name in ['LICENSE','NOTICE','third_party/lwip/COPYING','third_party/freebsd-e1000/COPYING','third_party/freebsd-apple-bce/COPYING','third_party/r-efi/AUTHORS']: self.assertIn('DOCS/'+name,payload)
         with zipfile.ZipFile(out/(version+'-deployment.zip')) as z: self.assertIn('tools/update-usb.py',z.namelist())
         draft.validate(out,f'v{VERSION}','a'*40)
     def test_readme_contract_and_fat_chain(self):
@@ -144,25 +146,69 @@ class DistributionTests(unittest.TestCase):
     def test_retired_marker_dry_run_backup_remove_and_verified_files(self):
         out=self.package(); z=out/f'musha-os-v{VERSION}-x64-files.zip'
         m,payload=read_zip(z); v=self.volume()
-        (v/'MUSHA.TXT').write_bytes(b'locally edited marker')
         (v/'AUTORUN.ELF').write_bytes(b'user program')
-        (v/'musha-install.json').write_text('{"layout_version":1}')
+        with self.assertRaisesRegex(ValueError,'Locally modified'):
+            update.update(z,v,self.root/'backup',True)
+        (v/'EFI/BOOT/BOOTX64.EFI').write_bytes(payload['EFI/BOOT/BOOTX64.EFI'])
+        (v/'DIAGNOSE.TXT').write_bytes(b'edited')
+        with self.assertRaisesRegex(ValueError,'Locally modified'):
+            update.update(z,v,self.root/'backup',True)
+        (v/'DIAGNOSE.TXT').write_bytes(b'Hello Musha-OS!\n')
         dry=update.update(z,v,self.root/'backup')
-        self.assertEqual(dry['removed'],['MUSHA.TXT'])
-        self.assertTrue((v/'MUSHA.TXT').exists())
+        self.assertEqual(dry['removed'],['DIAGNOSE.TXT'])
         self.assertFalse((self.root/'backup').exists())
         result=update.update(z,v,self.root/'backup',True)
-        self.assertEqual((self.root/'backup/MUSHA.TXT').read_bytes(),b'locally edited marker')
-        self.assertFalse((v/'MUSHA.TXT').exists())
-        self.assertEqual(result['verified-absent'],['MUSHA.TXT'])
-        self.assertEqual(set(result['verified-files']),set(payload)|{'update-manifest.json'})
-        self.assertEqual(sum(n.startswith('third_party/') for n in result['verified-files']),8)
-        self.assertEqual(json.loads((v/'update-manifest.json').read_text()),m)
+        self.assertEqual((self.root/'backup/DIAGNOSE.TXT').read_bytes(),b'Hello Musha-OS!\n')
+        self.assertFalse((v/'DIAGNOSE.TXT').exists())
+        self.assertEqual(set(result['verified-files']),set(payload))
+        self.assertFalse((v/'update-manifest.json').exists() or (v/'musha-install.json').exists())
         self.assertEqual((v/'AUTORUN.ELF').read_bytes(),b'user program')
         again=update.update(z,v,self.root/'unused',True)
         self.assertFalse(again['changed'] or again['removed'])
         self.assertEqual(again['verified-files'],result['verified-files'])
         self.assertFalse((self.root/'unused').exists())
+
+    def test_stateless_migration_rejects_forged_previous_and_retired_paths(self):
+        from distribution import documents
+        files={'EFI/BOOT/BOOTX64.EFI': self.efi.read_bytes(), 'README.TXT':usb_readme(VERSION), **documents()}
+        manifest=make_zip(self.root/'valid.zip',files,VERSION,self.prov)
+        for key,value in [('previous',{}),('retired_files',['AUTORUN.ELF']),('schema',1)]:
+            bad=self.root/(key+'.zip')
+            with zipfile.ZipFile(bad,'w') as z:
+                for n,b in files.items(): z.writestr(n,b)
+                z.writestr('update-manifest.json',json_bytes({**manifest,key:value}))
+            with self.assertRaises(ValueError): read_zip(bad)
+
+    def test_modern_interrupted_update_and_retry(self):
+        from distribution import documents
+        files={'EFI/BOOT/BOOTX64.EFI': self.efi.read_bytes(), 'README.TXT':usb_readme(VERSION), **documents()}
+        package=self.root/'valid.zip'
+        make_zip(package,files,VERSION,self.prov)
+        volume=self.volume()
+        (volume/'EFI/BOOT/BOOTX64.EFI').write_bytes(self.efi.read_bytes())
+        marker=volume/'DIAGNOSE.TXT'
+        marker.write_bytes(b'Hello Musha-OS!\n')
+        backup=self.root/'backup'
+        with patch.object(update.shutil,'disk_usage',return_value=type('Full',(),{'free':0})()):
+            with self.assertRaisesRegex(ValueError,'Insufficient'):
+                update.update(package,volume,backup,True)
+        self.assertFalse(backup.exists())
+        original=update.os.replace
+        def fail_readme(src,dst):
+            if dst.name=='README.TXT': raise OSError('write interrupted')
+            original(src,dst)
+        with patch.object(update.os,'replace',fail_readme):
+            with self.assertRaises(OSError):
+                update.update(package,volume,backup,True)
+        self.assertEqual(marker.read_bytes(),(backup/'DIAGNOSE.TXT').read_bytes())
+        report=json.loads((backup/'update-result.json').read_text())
+        self.assertTrue(report['completed'])
+        self.assertFalse(report['removed_completed'])
+        self.assertIn('recovery',report)
+        update.update(package,volume,self.root/'retry',True)
+        self.assertFalse(marker.exists())
+        for name,b in files.items(): self.assertEqual((volume/name).read_bytes(),b)
+        self.assertEqual((volume/'user.txt').read_bytes(),b'keep')
 
     def test_retirement_only_and_failure_before_retirement(self):
         z=self.zip(); v=self.volume()

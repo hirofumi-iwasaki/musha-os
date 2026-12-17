@@ -9,7 +9,7 @@ import plistlib
 import subprocess
 import sys
 from pathlib import Path
-from distribution import make_zip
+from distribution import make_zip, documents, current_readme, ROOT
 
 
 def module(name):
@@ -43,8 +43,8 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     usb, deploy, update = (module(n) for n in ('make-usb-image', 'deploy-image', 'update-usb'))
     package = out / 'update.zip'
-    make_zip(package, {'EFI/BOOT/BOOTX64.EFI': a.efi.read_bytes(), 'DIAGNOSE.TXT': b'Updated file only\n'},
-             '0.3.0', {'commit': '0' * 40, 'features': [], 'working_tree': 'local virtual test'})
+    make_zip(package, {'EFI/BOOT/BOOTX64.EFI': a.efi.read_bytes(), 'README.TXT': current_readme(), **documents()},
+             (ROOT/'VERSION').read_text().strip(), {'commit': '0' * 40, 'features': [], 'working_tree': 'local virtual test'})
     report = {'scope': 'Virtual images only; no physical acceptance', 'cases': []}
     try:
         for kind, content in [('basic-data', 'Microsoft Basic Data'), ('esp', 'EFI')]:
@@ -71,14 +71,15 @@ def main():
                 stamp = efi.stat().st_mtime_ns
                 # Only this test invokes the file updater on a verified virtual mount.
                 # The physical CLI's identity checks are not weakened.
-                (volume/'MUSHA.TXT').write_bytes(b'Hello Musha-OS!\n')
+                (volume/'DIAGNOSE.TXT').write_bytes(b'Hello Musha-OS!\n')
                 result = update.update(package, volume, out / (kind + '-backup'), apply=True)
-                assert result['changed'] == ['DIAGNOSE.TXT','update-manifest.json'] and result['applied']
-                assert result['removed_completed']==['MUSHA.TXT']
-                assert not (volume/'MUSHA.TXT').exists()
-                assert (out/(kind+'-backup')/'MUSHA.TXT').read_bytes()==b'Hello Musha-OS!\n'
+                assert result['changed'] == [] and result['applied']
+                assert result['removed_completed']==['DIAGNOSE.TXT']
+                assert not (volume/'DIAGNOSE.TXT').exists()
+                assert (out/(kind+'-backup')/'DIAGNOSE.TXT').read_bytes()==b'Hello Musha-OS!\n'
                 assert efi.stat().st_mtime_ns == stamp
-                assert (volume / 'DIAGNOSE.TXT').read_bytes() == b'Updated file only\n'
+                assert not (volume/'update-manifest.json').exists()
+                assert (volume/'README.TXT').read_bytes()==current_readme()
                 assert update.update(package, volume, out / (kind + '-unused'), apply=True)['changed'] == []
                 assert not (out / (kind + '-unused')).exists()
             finally:

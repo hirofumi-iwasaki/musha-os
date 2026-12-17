@@ -15,7 +15,8 @@ static struct udp_pcb *echo;
 static u8_t queue[FRAMES][FRAME_BYTES];
 static u16_t lengths[FRAMES];
 static u32_t head,count,now,udp_received,tx_drops,rx_drops;
-static u8_t initialized;
+static u8_t initialized, stack_ready;
+static u32_t epoch;
 u32_t sys_now(void) { return now; }
 static err_t output(struct netif *netif, struct pbuf *p) {
     (void)netif;
@@ -38,14 +39,26 @@ static void receive(void *arg,struct udp_pcb *pcb,struct pbuf *p,const ip_addr_t
 }
 int musha_lwip_init(const u8_t *mac) {
     if(initialized) return -1;
-    lwip_init();
+    if (!stack_ready) { lwip_init(); stack_ready=1; }
+    epoch=now;
+    head=count=udp_received=rx_drops=tx_drops=0;
     ip4_addr_t ip,mask,gw;IP4_ADDR(&ip,10,0,2,15);IP4_ADDR(&mask,255,255,255,0);IP4_ADDR(&gw,10,0,2,2);
     if(!netif_add(&nic,&ip,&mask,&gw,0,setup,ethernet_input)) return -1;
     memcpy(nic.hwaddr,mac,6);netif_set_default(&nic);netif_set_link_up(&nic);netif_set_up(&nic);
-    echo=udp_new();if(!echo || udp_bind(echo,IP_ADDR_ANY,12345)!=ERR_OK) return -1;
+    echo=udp_new();if(!echo || udp_bind(echo,IP_ADDR_ANY,12345)!=ERR_OK) {
+        if(echo) udp_remove(echo);
+        netif_remove(&nic);
+        return -1;
+    }
     udp_recv(echo,receive,0);initialized=1;return 0;
 }
-void musha_lwip_poll(u32_t milliseconds) { now=milliseconds;sys_check_timeouts(); }
+void musha_lwip_stop(void) {
+    if(!initialized) return;
+    udp_remove(echo);
+    netif_remove(&nic);
+    initialized=0;
+}
+void musha_lwip_poll(u32_t milliseconds) { now=epoch+milliseconds;sys_check_timeouts(); }
 int musha_lwip_input(const u8_t *bytes,u16_t length) {
     if(!initialized || length<14 || length>FRAME_BYTES) { rx_drops++;return -1; }
     struct pbuf *p=pbuf_alloc(PBUF_RAW,length,PBUF_POOL);

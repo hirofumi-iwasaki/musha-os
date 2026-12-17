@@ -100,7 +100,13 @@ impl Scan {
         }
         let handle = self.handle.unwrap();
         let mut data = [0; 512];
-        let n = if self.index == 0 { 7 } else { 512 };
+        // Exercise a short read, then finish that sector before full reads.
+        // Each sector is deliberately delayed in the transport fault tests.
+        let n = match (self.index, self.bytes) {
+            (0, 0) => 7,
+            (0, 7) => 505,
+            _ => 512,
+        };
         match files.read(handle, &mut data[..n]) {
             Err(Error::Again) => {}
             Err(e) => return Err(e),

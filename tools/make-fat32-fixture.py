@@ -2,9 +2,12 @@
 # Copyright 2026 Hirofumi Iwasaki
 # SPDX-License-Identifier: Apache-2.0
 """Create a new sparse FAT32 test image; never operates on a device."""
-import argparse,pathlib,struct
+import argparse,pathlib,struct,sys
+# Also loaded via importlib by the Rust integration tests.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from distribution import current_readme
 import importlib.util
-PAYLOAD=b'Hello Musha-OS!\n'+b'FAT32 file read over USB.\n'*45
+PAYLOAD=current_readme()
 def create(path,layout='mbr',corrupt=False):
  size=512;clusters=65536;reserved=32;fatsecs=(clusters+2)*4//size+1
  start=2048 if layout in ['mbr','gpt'] else 0
@@ -40,7 +43,7 @@ def create(path,layout='mbr',corrupt=False):
   root=bytearray(size)
   for i in range(0,size,32):root[i]=0xe5
   sector(file,start+data,root)
-  root=bytearray(size);root[:11]=b'DIAGNOSETXT';root[11]=32
+  root=bytearray(size);root[:11]=b'README  TXT';root[11]=32
   struct.pack_into('<H',root,26,3);struct.pack_into('<I',root,28,len(PAYLOAD))
   sector(file,start+data+2,root)
   for index,cluster in enumerate([3,5,7]):

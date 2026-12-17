@@ -325,52 +325,65 @@ extern "win64" fn runtime(info: *const BootInfo) -> ! {
         grid_hold("diagnostics");
     }
     let arena_base = arena.as_mut_ptr() as usize;
-    // Diagnostic app owns the sole mutable arena borrow and exercises every page.
-    if runtime::run(arena, info).is_err() {
-        #[cfg(external_app)]
-        if external::claimed() {
-            // Never enter/reuse the arena after an unconfirmed device shutdown.
-            appconsole::rejected(b"Device session did not complete");
-            debug(b"MUSHA: EXTERNAL_ELF_REJECT Device session did not complete\n");
+    #[allow(unused_mut)]
+    let mut previous = None;
+    loop {
+        // Diagnostic app owns the sole mutable arena borrow and exercises every page.
+        if runtime::run(arena, info, previous).is_err() {
+            #[cfg(external_app)]
+            if external::claimed() {
+                // Never enter/reuse the arena after an unconfirmed device shutdown.
+                appconsole::rejected(b"Device session did not complete");
+                debug(b"MUSHA: EXTERNAL_ELF_REJECT Device session did not complete\n");
+                #[cfg(feature = "diagnostics-detail")]
+                diagnostic_capture(info);
+                #[cfg(not(feature = "diagnostics-detail"))]
+                stop();
+            }
+            diagnostics::failure("APPLICATION", "APP FAILED");
+            diagnostics::set(1, format_args!("STATE APP FAILED"));
+            diagnostics::snapshot();
+            debug(b"MUSHA: APP_FAILED\n");
             #[cfg(feature = "diagnostics-detail")]
             diagnostic_capture(info);
             #[cfg(not(feature = "diagnostics-detail"))]
+            unsafe {
+                info.framebuffer.text_grid(
+                    "APP FAILED",
+                    grid::LABEL,
+                    grid::APP,
+                    info.framebuffer.color(255, 0, 0),
+                );
+            }
+            #[cfg(not(feature = "diagnostics-detail"))]
             stop();
         }
-        diagnostics::failure("APPLICATION", "APP FAILED");
-        diagnostics::set(1, format_args!("STATE APP FAILED"));
-        diagnostics::snapshot();
-        debug(b"MUSHA: APP_FAILED\n");
-        #[cfg(feature = "diagnostics-detail")]
-        diagnostic_capture(info);
-        #[cfg(not(feature = "diagnostics-detail"))]
-        unsafe {
-            info.framebuffer.text_grid(
-                "APP FAILED",
-                grid::LABEL,
-                grid::APP,
-                info.framebuffer.color(255, 0, 0),
-            );
+        #[cfg(all(external_app, feature = "diagnostics-detail"))]
+        if external::claimed() {
+            // Capture recovered per-port failures even when the file is now ready.
+            // All device sessions are already stopped; only display and clock run.
+            diagnostic_pages(info, true);
+            diagnostics::hide(true);
         }
-        #[cfg(not(feature = "diagnostics-detail"))]
-        stop();
+        #[cfg(all(external_app, feature = "diagnostics-detail"))]
+        if !external::claimed() {
+            diagnostics::set(1, format_args!("STATE DIAGNOSTIC HOLD / NO EXTERNAL APP"));
+            diagnostics::snapshot();
+            debug(b"MUSHA: DIAGNOSTIC_CAPTURE_LOOP\n");
+            diagnostic_capture(info);
+        }
+        #[cfg(external_app)]
+        if external::claimed() {
+            previous = Some(external::finish(arena, info));
+            bootstate::update(|r, t| {
+                *r = musha_platform::readiness::Report::NEW;
+                r.core(t);
+            });
+            debug(b"MUSHA: VIEWER_RESTART\n");
+            continue;
+        }
+        break;
     }
-    #[cfg(all(external_app, feature = "diagnostics-detail"))]
-    if external::claimed() {
-        // Capture recovered per-port failures even when the file is now ready.
-        // All device sessions are already stopped; only display and clock run.
-        diagnostic_pages(info, true);
-        diagnostics::hide(true);
-    }
-    #[cfg(all(external_app, feature = "diagnostics-detail"))]
-    if !external::claimed() {
-        diagnostics::set(1, format_args!("STATE DIAGNOSTIC HOLD / NO EXTERNAL APP"));
-        diagnostics::snapshot();
-        debug(b"MUSHA: DIAGNOSTIC_CAPTURE_LOOP\n");
-        diagnostic_capture(info);
-    }
-    #[cfg(external_app)]
-    external::finish(arena, info);
     #[cfg(feature = "fault-pf")]
     unsafe {
         asm!("xor rax, rax","mov byte ptr [rax], 1",out("rax") _,options(nostack));

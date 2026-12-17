@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Boot the staged EFI on QEMU USB storage; verify the post-exit marker."""
+from distribution import current_readme
 import argparse, hashlib, importlib.util, json, os, pathlib, shutil, socket, subprocess, time
 from smoke_qemu_checks import check_hub_enumerations
 parser=argparse.ArgumentParser()
+parser.add_argument('--bad-readme',choices=['missing','short','modified'])
 parser.add_argument('--output',type=pathlib.Path,help='Directory for local smoke evidence')
 parser.add_argument('--qemu',default='qemu-system-x86_64')
 parser.add_argument('--firmware-dir',required=True)
@@ -31,6 +33,7 @@ if (args.keyboard_second or args.devices_second) and not args.extra_xhci:parser.
 if args.hub_disconnect and (not args.hub_depth or args.keyboard_exit or args.keyboard_wrap):parser.error('Hub disconnect requires a hub topology without key injection')
 if args.hub_depth and (args.keyboard_usb_version!=1 or args.extra_xhci or args.usb_hub or args.storage_high_speed):parser.error('Hub topology requires USB1 keyboard and no conflicting placement options')
 if args.storage_fixture and args.fat_fixture:parser.error('Choose one fixture type')
+if args.bad_readme and not args.usb_image:parser.error('--bad-readme requires a boot image')
 if args.usb_image and args.fat_fixture:parser.error('Choose either a boot image or a FAT fixture; the API selects the first successful file')
 if args.case=='fat-corrupt' and not args.fat_fixture:parser.error('fat-corrupt requires --fat-fixture')
 if args.usb_image and args.case != 'normal':parser.error('--usb-image requires a normal diagnostic build')
@@ -83,7 +86,7 @@ if args.usb_image:
  cmd[index]=f'if=none,id=esp,format=raw,readonly=on,file={args.usb_image}'
 fixture=None
 fixture_hash=None
-boot_payload=b'Hello Musha-OS!\n'
+boot_payload=current_readme()
 def fnv(data):
  value=0xcbf29ce484222325
  for byte in data:value=((value^byte)*0x100000001b3)&0xffffffffffffffff
@@ -184,7 +187,10 @@ with (out/'qemu.log').open('w') as err:
        for direction in ['DOWN','UP']:
         if 'MUSHA: HID_KEY_'+direction+'='+key not in text or 'MUSHA: APP_KEY_'+direction+'='+key not in text:raise RuntimeError('HID/app key transition missing: '+text)
      if 'MUSHA: STORAGE_PROBE_OK READ_ONLY' not in text:raise RuntimeError('Storage probe missing: '+text)
-     if args.usb_image:
+     if args.bad_readme:
+      failure='FAT32_FILE_MISSING' if args.bad_readme=='missing' else 'README_MISMATCH'
+      if failure not in text or 'FAT32_FILE_OK' in text or 'APP_FILE_OK' in text:raise RuntimeError('README rejection failed')
+     elif args.usb_image:
       for prefix in ['MUSHA: FAT32_FILE_OK','MUSHA: APP_FILE_OK']:
        if f'{prefix} BYTES={len(boot_payload):016X} HASH={fnv(boot_payload):016X}' not in text:raise RuntimeError('Boot image file read missing: '+text)
       if 'CLOSED_HANDLE_REJECTED' not in text:raise RuntimeError('Stale file handle accepted')
@@ -237,7 +243,7 @@ with (out/'qemu.log').open('w') as err:
       if args.hub_depth:
        check_hub_enumerations(text, args.hub_depth)
        required+=['MUSHA: HUB_CHILD_RESET_OK']
-      if args.usb_image:required+=['MUSHA: DIAG FILE DIAGNOSE.TXT BYTES 00000010','MUSHA: DIAG FILE HASH 9A42A948C590F507']
+      if args.usb_image and not args.bad_readme:required+=[f'MUSHA: DIAG FILE README.TXT BYTES {len(boot_payload):08X}',f'MUSHA: DIAG FILE HASH {fnv(boot_payload):016X}']
      else:
       required+=['MUSHA: DIAG FAIL AT USB STEP','MUSHA: DIAG USB ERROR']
       stages={'xhci-timeout':'HALT','xhci-command-timeout':'RINGS / COMMANDS','usb-descriptor-timeout':'DEVICE DESCRIPTOR','storage-timeout':'STORAGE SECTOR READ','fat-corrupt':'FAT32 FILE READ'}

@@ -14,7 +14,7 @@ use musha_fs::{
 const MAX: usize = musha_api::stream::MAX_FILES;
 struct Shared<T>(UnsafeCell<T>);
 // Single boot CPU; mount reservation and session claim exclude aliasing. No
-// published catalog is reused during this boot, including after a failed session.
+// published catalog is reused until shutdown and disconnection.
 unsafe impl<T> Sync for Shared<T> {}
 static RESERVED: AtomicBool = AtomicBool::new(false);
 static CLAIMED: AtomicBool = AtomicBool::new(false);
@@ -125,11 +125,11 @@ pub(super) fn prepare(
                 e.name()
                     .iter()
                     .copied()
-                    .eq(b"DIAGNOSE.TXT".iter().map(|&b| b as u16))
+                    .eq(b"README.TXT".iter().map(|&b| b as u16))
             });
             let mut bytes = None;
             if let Some(i) = first {
-                if !crate::app::VIEWER && fs.entries()[i].len() <= snapshot.len() as u64 {
+                if fs.entries()[i].len() <= snapshot.len() as u64 {
                     bytes = Some(fs.read_at(i, 0, snapshot)?);
                 }
             }
@@ -148,10 +148,10 @@ pub(super) fn prepare(
         }
         Err(musha_fs::Error::Unsupported) => {
             let mut fs = musha_fs::fat32::FileSystem::discover(blocks, size, &mut read)?;
-            let first = fs.entries().iter().position(|e| e.name() == b"DIAGNOSETXT");
+            let first = fs.entries().iter().position(|e| e.name() == b"README  TXT");
             let mut bytes = None;
             if let Some(i) = first {
-                if !crate::app::VIEWER && fs.entries()[i].len() <= snapshot.len() as u64 {
+                if fs.entries()[i].len() <= snapshot.len() as u64 {
                     bytes = Some(fs.read_at(i, 0, snapshot)?);
                 }
             }
@@ -330,4 +330,21 @@ fn api_error(e: musha_fs::Error) -> musha_api::stream::Error {
         musha_fs::Error::TooLarge => A::TooLarge,
         musha_fs::Error::Limit => A::Limit,
     }
+}
+
+/// BSP only. All controllers stopped, Prepared and Session borrows ended.
+pub(in crate::xhci) fn release_after_stop() {
+    let state = unsafe { &mut *STATE.0.get() };
+    state.files.disconnect();
+    if let Some(request) = state.request.take() {
+        state
+            .files
+            .complete(request, Err(musha_api::stream::Error::Disconnected));
+    }
+    state.operation = None;
+    state.sector = None;
+    state.result.fill(0);
+    state.sector_bytes.fill(0);
+    CLAIMED.store(false, Ordering::Release);
+    RESERVED.store(false, Ordering::Release);
 }

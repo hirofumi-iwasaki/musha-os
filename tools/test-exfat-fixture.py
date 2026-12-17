@@ -2,6 +2,7 @@
 # Copyright 2026 Hirofumi Iwasaki
 # SPDX-License-Identifier: Apache-2.0
 """Fixture contract tests, independent of the future Musha-OS exFAT reader."""
+from distribution import current_readme
 import hashlib
 import importlib.util
 import struct
@@ -22,16 +23,16 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(ma, mb)
         self.assertEqual(len(a), ma['blocks'] * ma['sector_size'])
         self.assertEqual(hashlib.sha256(a).hexdigest(), ma['image_sha256'])
-        # DIAGNOSE.TXT replaced MUSHA.TXT; the marker payload is unchanged.
+        # v0.4.0 README spans three 512-byte clusters.
         self.assertEqual(ma['image_sha256'],
-                         '9b57b27780ad01ca202aa0b87f6fe807df1b618b4601834e23fce6d46e9a54d9')
+                         '685369a4d86161b7c568b91eeabcbcdcac8f8748e92039973e87e063fbe64a7d')
         self.assertEqual(a[:6144], a[6144:12288])
         self.assertEqual(a[3:11], b'EXFAT   ')
 
     def test_known_payloads_and_allocation(self):
         image, m = fixture.build()
-        self.assertEqual([f['length'] for f in m['files']], [16, 1283, 15, 0, 700])
-        expected = [b'Hello Musha-OS!\n', bytes(range(256)) * 5 + b'end',
+        self.assertEqual([f['length'] for f in m['files']], [len(current_readme()), 1283, 15, 0, 700])
+        expected = [current_readme(), bytes(range(256)) * 5 + b'end',
                     b'Long file name\n', b'', b'valid' + bytes(695)]
         heap = struct.unpack_from('<I', image, 88)[0] * 512
         bitmap = image[heap + 512:heap + 1024]

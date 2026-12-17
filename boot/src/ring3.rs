@@ -1,6 +1,6 @@
 // Copyright 2026 Hirofumi Iwasaki
 // SPDX-License-Identifier: Apache-2.0
-//! One-shot external ELF execution, plus opt-in C1/C2/C3 probes.
+//! External ELF execution, plus opt-in C1/C2/C3 probes.
 //! No scheduler, IRQ return, general user copies, or public application entry.
 use core::arch::{asm, naked_asm, x86_64::__cpuid};
 use musha_memory::PAGE;
@@ -9,7 +9,7 @@ use musha_memory::PAGE;
 mod abi;
 #[cfg(elf_app)]
 mod elf;
-#[cfg(feature = "ring3-lifecycle-probe")]
+#[cfg(any(external_app, feature = "ring3-lifecycle-probe"))]
 pub mod lifecycle;
 #[cfg(c1_probe)]
 const CODE: usize = abi::IMAGE_BASE as usize;
@@ -52,13 +52,13 @@ fn failed(reason: &[u8]) -> ! {
     crate::debug(b"\n");
     #[cfg(external_app)]
     crate::appconsole::rejected(reason);
-    #[cfg(feature = "ring3-lifecycle-probe")]
+    #[cfg(any(external_app, feature = "ring3-lifecycle-probe"))]
     lifecycle::reject(reason);
-    #[cfg(not(feature = "ring3-lifecycle-probe"))]
+    #[cfg(not(any(external_app, feature = "ring3-lifecycle-probe")))]
     crate::stop()
 }
 pub fn run(arena: &mut [u8], _info: &crate::BootInfo) -> ! {
-    // This consumes the arena permanently. The normal application is never run.
+    // The lifecycle wrapper restores mappings before reclaiming the arena.
     let pa = arena.as_mut_ptr() as usize;
     if arena.len() < 20 * PAGE || pa % PAGE != 0 {
         failed(b"ARENA");
@@ -281,14 +281,14 @@ extern "win64" fn dispatch(frame: &mut Frame) {
                 #[cfg(external_app)]
                 {
                     crate::appconsole::message(format_args!(
-                        "\nAUTORUN.ELF exited: status {}\n",
+                        "\n{} exited: status {}\n",
+                        crate::external::title(),
                         frame.rdi as i32
                     ));
                     crate::bootstate::update(|r, _| r.finish(true));
                     crate::debug(b"MUSHA: EXTERNAL_APP_EXIT\n");
-                    crate::stop();
                 }
-                #[cfg(feature = "ring3-lifecycle-probe")]
+                #[cfg(any(external_app, feature = "ring3-lifecycle-probe"))]
                 lifecycle::exit(frame.rdi);
                 #[cfg(not(any(feature = "ring3-lifecycle-probe", external_app)))]
                 {

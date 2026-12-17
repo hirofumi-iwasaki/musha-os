@@ -21,6 +21,7 @@ pub enum State {
     Rejected(Rejection),
 }
 pub struct Reader {
+    selected: Option<crate::stream::Id>,
     state: State,
     handle: Option<Handle>,
     expected: usize,
@@ -35,6 +36,7 @@ impl Default for Reader {
 impl Reader {
     pub const fn new() -> Self {
         Self {
+            selected: None,
             state: State::Searching,
             handle: None,
             expected: 0,
@@ -46,6 +48,18 @@ impl Reader {
     pub fn duplicate(&mut self) {
         if self.state == State::Searching {
             self.state = State::Rejected(Rejection::Duplicate);
+        }
+    }
+    pub fn viewer() -> Self {
+        Self {
+            state: State::Absent,
+            ..Self::new()
+        }
+    }
+    pub fn selected(id: crate::stream::Id) -> Self {
+        Self {
+            selected: Some(id),
+            ..Self::new()
         }
     }
     pub fn state(&self) -> State {
@@ -87,12 +101,16 @@ impl Reader {
             let mut cursor = files.list_begin().map_err(Rejection::Stream)?;
             let mut found = None;
             while let Some((id, entry)) = files.list_next(&mut cursor).map_err(Rejection::Stream)? {
-                if entry.name_len as usize == NAME.len()
-                    && entry.name[..NAME.len()]
-                        .iter()
-                        .zip(NAME)
-                        .all(|(&a, &b)| a <= 127 && (a as u8).to_ascii_uppercase() == b)
-                {
+                if self.selected.map_or_else(
+                    || {
+                        entry.name_len as usize == NAME.len()
+                            && entry.name[..NAME.len()]
+                                .iter()
+                                .zip(NAME)
+                                .all(|(&a, &b)| a <= 127 && (a as u8).to_ascii_uppercase() == b)
+                    },
+                    |selected| selected == id,
+                ) {
                     if found.is_some() {
                         return Err(Rejection::Duplicate);
                     }
@@ -100,6 +118,9 @@ impl Reader {
                 }
             }
             let Some((id, bytes)) = found else {
+                if self.selected.is_some() {
+                    return Err(Rejection::Interrupted);
+                }
                 self.state = State::Absent;
                 return Ok(());
             };

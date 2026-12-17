@@ -51,7 +51,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(entry, self.efi.read_bytes())
             self.assertEqual(tar.extractfile(f'musha-os-{VERSION}-candidate/README.TXT').read(), release.usb_readme(VERSION))
             self.assertIn('README.TXT', manifest['files'])
-            self.assertEqual(tar.extractfile(f'musha-os-{VERSION}-candidate/DIAGNOSE.TXT').read(), b'Hello Musha-OS!\n')
+            self.assertNotIn('DIAGNOSE.TXT', manifest['files'])
             self.assertTrue(all(m.mtime == 0 and m.uid == 0 for m in tar.getmembers()))
 
     def test_c_sdk_is_standalone_deterministic_and_manifested(self):

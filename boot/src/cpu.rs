@@ -225,7 +225,7 @@ const STUBS: [extern "win64" fn() -> !; 32] = [
 extern "win64" fn common() -> ! {
     naked_asm!("cli","cld","mov rcx, rsp","and rsp, -16","sub rsp, 32",
         ".if {recover}","fninit","mov dword ptr [rsp],0x1f80","ldmxcsr [rsp]",".endif",
-        "call {handler}","ud2",handler=sym fatal,recover=const cfg!(feature="ring3-lifecycle-probe") as usize);
+        "call {handler}","ud2",handler=sym fatal,recover=const cfg!(any(external_app,feature="ring3-lifecycle-probe")) as usize);
 }
 pub(crate) fn hex(value: u64) -> [u8; 16] {
     let mut bytes = [b'0'; 16];
@@ -235,8 +235,21 @@ pub(crate) fn hex(value: u64) -> [u8; 16] {
     bytes
 }
 extern "win64" fn fatal(frame: *const FaultFrame) -> ! {
-    #[cfg(feature = "ring3-lifecycle-probe")]
+    #[cfg(any(external_app, feature = "ring3-lifecycle-probe"))]
     unsafe {
+        #[cfg(external_app)]
+        if (*frame).cs & 3 == 3 && matches!((*frame).vector, 0 | 6 | 13 | 14) {
+            let info = INFO.load(Ordering::Acquire);
+            if !info.is_null() {
+                crate::appconsole::fault(
+                    (*info).framebuffer,
+                    (*frame).vector,
+                    (*frame).error,
+                    (*frame).rip,
+                    (*frame).rsp,
+                );
+            }
+        }
         crate::ring3::lifecycle::fault(
             frame as usize,
             (*frame).cs,

@@ -203,6 +203,14 @@ jobs:
           cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features qemu-debug
           cp target/x86_64-unknown-uefi/release/musha-boot.efi out/esp/EFI/BOOT/BOOTX64.EFI
           python3 tools/smoke-qemu.py --firmware-dir "$MUSHA_FIRMWARE_DIR" --case fat-corrupt --fat-fixture gpt
+      - name: Reject missing, truncated and modified startup README
+        run: python3 tools/test-readme-qemu.py --firmware-dir "$MUSHA_FIRMWARE_DIR" --usb-image out/ci/debug.img
+      - name: QEMU external ELF exit, recovery and manual relaunch
+        run: |
+          cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features external-elf-probe
+          for scenario in hello-fat32 hello-exfat exit-42 fault-pf malformed-bad-magic hello-no-keyboard; do
+            python3 tools/smoke-external-elf.py --resume --firmware-dir "$MUSHA_FIRMWARE_DIR" --case "$scenario" --output "out/ci/resume-$scenario" --efi target/x86_64-unknown-uefi/release/musha-boot.efi
+          done
       - name: Build a fresh normal candidate (no publication)
         env:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}

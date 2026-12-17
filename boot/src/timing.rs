@@ -107,6 +107,7 @@ pub fn begin_session() {
 pub fn set_rescan(n: usize) {
     RESCAN.store(n, Ordering::Relaxed);
 }
+#[cfg(any(test, feature = "diagnostics-detail"))]
 pub fn hold_cycle(n: usize) {
     CYCLE.store(n, Ordering::Relaxed);
 }

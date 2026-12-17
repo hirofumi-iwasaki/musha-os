@@ -6,10 +6,14 @@
 Test data, not a general formatter or a boot image. A deliberately minimal custom
 up-case table maps ASCII lowercase to uppercase and all other code units to self.
 """
+import sys
+from pathlib import Path
+# FS host tests load this script via importlib from the crate directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from distribution import current_readme
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 
 SECTOR = 512
@@ -120,8 +124,10 @@ def build(case='normal', sector_size=512):
     struct.pack_into('<IQ', root, 52, 4, len(table))
 
     # Expected data is defined before image serialization, not recovered from it.
+    readme = current_readme()
+    blocks = (len(readme) + SECTOR - 1) // SECTOR
     files = [
-        ('DIAGNOSE.TXT', b'Hello Musha-OS!\n', [260], True, 16),
+        ('README.TXT', readme, list(range(260, 260 + blocks)), True, len(readme)),
         ('FRAGMENT.BIN', bytes(range(256)) * (2 * SECTOR // 256 + 1) + b'end', [270, 272, 271], False, 2 * SECTOR + 259),
         ('Long name for exFAT test.txt', b'Long file name\n', [280], True, 15),
         ('EMPTY.TXT', b'', [], False, 0),
