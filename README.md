@@ -2,13 +2,13 @@
 
 ## English
 
-**v0.3.0 release — developer preview: run your own C program at Ring 3**
+**v0.4.0 developer preview — Launch multiple applications in one session**
 
-[v0.3.0 downloads](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.3.0) · [Release notes](docs/release-notes-0.3.0.md) · [Release scope](docs/release-scope-0.3.0.md) · [C SDK](docs/sdk.md)
+[v0.4.0 downloads](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.0) · [Release notes](docs/release-notes-0.4.0.md) · [Release scope](docs/release-scope-0.4.0.md) · [C SDK](docs/sdk.md)
 
 Build a C program with the SDK, copy it to the USB as `AUTORUN.ELF`, and Musha-OS runs it at Ring 3 and shows its output. The ABI is experimental and may change. Hardware acceptance passed on NUC5, Ryzen 7 and MacBook Pro 2018. USB read and Hello succeeded on the accepted Mac configuration; older Mac storage failures remain unexplained, and its internal keyboard is unsupported. See [known issues](docs/open-issues-0.3.0.md).
 
-Published v0.2.0 assets are unchanged. Publication correction (2026-10-14): release banner, downloads and hardware status updated after verification; tagged documents and binaries remain unchanged.
+Physical acceptance is incomplete. Start with QEMU and only use trusted ELF files.
 
 Musha-OS is a thin bare-metal execution environment based on x86-64 / UEFI.
 It aims to make use of older PCs and provide applications with a display, input,
@@ -34,7 +34,7 @@ See the [application guide](docs/external-app.md), [SDK](docs/sdk.md), [viewer g
 
 ### Downloads and USB updates
 
-v0.4.0 development uses planned `musha-os-<ver>-x64.zip`, `-x64-qemu.img.gz` (QEMU only), `-c-sdk.zip` and `-rust-sdk.zip`, with checksum/provenance assets. Rust remains a source scaffold and these are not published downloads. See the [development distribution contract](docs/distribution-usage.md); the simple USB route awaits its hardware gate.
+Use the v0.4.0 x64 ZIP for drive files. The compressed disk image is for QEMU only. C and Rust SDKs are available separately. See the [release notes](docs/release-notes-0.4.0.md) for checksums and limitations.
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases) provides OS binaries. GitHub's **Source code** archives contain source only.
 v0.3.0 separates the small initial/recovery image (`*-usb.img.gz`), the normal file update (`*-files.zip`) and the C SDK (`*-c-sdk.zip`). The boot partition type is now Microsoft Basic Data, so macOS and Windows show the USB as a normal drive; existing ESP media still boot.
@@ -158,13 +158,13 @@ and record its source, version, and changes.
 
 ## 日本語
 
-**v0.3.0 公開版— 開発者プレビュー：自作 C プログラムを Ring 3 で実行**
+**v0.4.0 開発者プレビュー — 再起動せずに複数のアプリを順に実行**
 
-[v0.3.0 ダウンロード](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.3.0) · [リリースノート](docs/release-notes-0.3.0.md) · [公開範囲](docs/release-scope-0.3.0.md) · [C SDK](docs/sdk.md)
+[v0.4.0 ダウンロード](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.0) · [リリースノート](docs/release-notes-0.4.0.md) · [公開範囲](docs/release-scope-0.4.0.md) · [C SDK](docs/sdk.md)
 
 SDK で C プログラムを作り、`AUTORUN.ELF` として USB へコピーすると、Musha-OS が Ring 3 で実行して出力を表示します。ABI は実験版で変更の可能性があります。NUC5・Ryzen 7・MacBook Pro 2018で実機受入が合格しました。受入時のMac構成ではUSB読込みとHelloが成功しましたが、過去のストレージ失敗原因は未特定で、内蔵キーボードは未対応です。[既知の問題](docs/open-issues-0.3.0.md)を参照。
 
-公開済み v0.2.0 配布物は変更していません。公開時訂正（2026-10-14）：照合完了後に公開バナー・ダウンロード・実機状況を更新しました。タグ内文書とバイナリーは変更しません。
+実機受入は未完了です。まずQEMUで試し、信頼できるELFのみを使用してください。
 
 Musha-OSは、x86-64 / UEFIベースの薄いベアメタル実行環境です。
 古いPCを活用し、アプリケーションに必要な画面、入力、USBストレージ、
@@ -189,7 +189,7 @@ Musha-OS は、OS の実行環境を初期化した後、組込みのチェッ�
 
 ### ダウンロードとUSB更新
 
-v0.4.0開発は`musha-os-<ver>-x64.zip`、`-x64-qemu.img.gz`（QEMU専用）、`-c-sdk.zip`、`-rust-sdk.zip`とチェックサム/来歴へ整理中。Rustはsource scaffoldで公開ダウンロードではありません。[開発配布契約](docs/distribution-usage.md)参照。簡易USB経路は実機の節目待ちです。
+v0.4.0のドライブ用ファイルはx64 ZIPです。圧縮ディスクイメージはQEMU専用です。C・Rust SDKは個別に配布します。ハッシュ照合と制限は[リリースノート](docs/release-notes-0.4.0.md)を参照してください。
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases)からOSバイナリーを取得できます。GitHubの **Source code** アーカイブはソースコードのみです。
 v0.3.0 では初回・復旧用の小型イメージ（`*-usb.img.gz`）、通常更新用 ZIP（`*-files.zip`）、C SDK（`*-c-sdk.zip`）を分けています。起動パーティションの種別を Microsoft Basic Data に変更し、macOS・Windows で通常の USB として表示されます。既存の ESP 媒体も起動できます。

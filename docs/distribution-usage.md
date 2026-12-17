@@ -8,9 +8,9 @@ Status: current v0.4.0 development contract; physical/formal candidate acceptanc
 
 The drive root is EFI/, DOCS/, empty SETTINGS/ and README.TXT; AUTORUN.ELF belongs to the user. DOCS contains LICENSE, NOTICE, third_party and sdk-guide.md, external-app.md, file-viewer.md, distribution-usage.md. README is ASCII/CRLF, under4 KiB and at most72 columns; its exact length/FNV hash are generated at build time. exFAT remains read-only data media; boot CONFIG support is FAT32-only; see [startup configuration](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.0/docs/startup-configuration.md) for the stage2 development implementation.
 
-Future release names (no v prefix): musha-os-<ver>-x64.zip, musha-os-<ver>-x64-qemu.img.gz, musha-os-<ver>-c-sdk.zip and musha-os-<ver>-rust-sdk.zip, plus SHA256SUMS/build-manifest.json. docs.zip is allowed only after documentation stage2/goal17. QEMU image is64 MiB GPT/FAT32, for QEMU only. No deployment ZIP or candidate tar is published. C and Rust execution/wrappers/samples are implemented locally; each generated archive records its actual executable/sample status. Draft attachment remains blocked unless both SDK implementation/sample gates pass.
+Release names (no v prefix): musha-os-0.4.0-x64.zip, musha-os-0.4.0-x64-qemu.img.gz, musha-os-0.4.0-c-sdk.zip and musha-os-0.4.0-rust-sdk.zip, plus SHA256SUMS/build-manifest.json. docs.zip is allowed only after documentation stage2/goal17. QEMU image is64 MiB GPT/FAT32, for QEMU only. No deployment ZIP or candidate tar is published. C and Rust execution/wrappers/samples are implemented locally; each generated archive records its actual executable/sample status. Draft attachment remains blocked unless both SDK implementation/sample gates pass.
 
-The simple USB extraction procedure is awaiting the [formatted-media gate](formatted-media-boot-verification.md); do not infer formatter/hardware acceptance from tool or QEMU tests. The README front page still describes published v0.3.0. Published files are never rebuilt or replaced by this work.
+The simple USB extraction procedure is awaiting the [formatted-media gate](formatted-media-boot-verification.md); do not infer formatter/hardware acceptance from tool or QEMU tests.
 
 ### Optional differential updater
 
@@ -42,9 +42,9 @@ Historical deployment instructions are preserved in [usage through v0.3.0](distr
 
 rootはEFI/・DOCS/・空SETTINGS/・README.TXT、AUTORUN.ELFは利用者管理。DOCSはLICENSE/NOTICE/third_partyとsdk-guide/external-app/file-viewer/distribution-usage各md。READMEはASCII/CRLF、4 KiB未満/72桁以下で長さ/FNVをビルド生成。exFATは読出しデータ媒体、CONFIG起動経路はFAT32限定。工程2開発実装は[起動設定](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.0/docs/startup-configuration.md)を参照。
 
-将来配布名はv無しのmusha-os-<ver>-x64.zip、-x64-qemu.img.gz、-c-sdk.zip、-rust-sdk.zipとSHA256SUMS/build-manifest.json。docs.zipは文書第2段/目標17後のみ。QEMU像は64 MiB GPT/FAT32の仮想用途のみ。deployment ZIP/candidate tarは公開しません。C/Rust実行・wrapper・sampleはローカル実装済みで、生成archiveは実際の実行/sample状態を記録。両SDK実装/サンプル条件を満たすまでdraft添付を拒否します。
+配布名はv無しのmusha-os-0.4.0-x64.zip、-x64-qemu.img.gz、-c-sdk.zip、-rust-sdk.zipとSHA256SUMS/build-manifest.json。docs.zipは文書第2段/目標17後のみ。QEMU像は64 MiB GPT/FAT32の仮想用途のみ。deployment ZIP/candidate tarは公開しません。C/Rust実行・wrapper・sampleはローカル実装済みで、生成archiveは実際の実行/sample状態を記録。両SDK実装/サンプル条件を満たすまでdraft添付を拒否します。
 
-簡易USB展開手順は[フォーマット媒体の節目](formatted-media-boot-verification.md)待ち。host/QEMUでformatter/実機合格を推論しません。README表紙は公開v0.3.0のまま。公開物を再ビルド・置換しません。
+簡易USB展開手順は[フォーマット媒体の節目](formatted-media-boot-verification.md)待ち。host/QEMUでformatter/実機合格を推論しません。
 
 ### 任意の差分更新
 
