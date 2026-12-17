@@ -2,6 +2,7 @@
 # Copyright 2026 Hirofumi Iwasaki
 # SPDX-License-Identifier: Apache-2.0
 """Drive the production viewer with QMP keys; verify rendered-page hashes and cleanup."""
+from distribution import usb_readme
 import argparse, hashlib, json, pathlib, shutil, socket, subprocess, time
 p=argparse.ArgumentParser()
 p.add_argument('--firmware-dir',required=True)
@@ -10,6 +11,7 @@ p.add_argument('--boot-image',required=True,type=pathlib.Path)
 p.add_argument('--data-image',required=True,type=pathlib.Path)
 p.add_argument('--format',choices=['exfat','fat32'],default='exfat')
 p.add_argument('--split-controller',action='store_true')
+p.add_argument('--resolution',help='Explicit QEMU VGA mode WIDTHxHEIGHT for pixel references')
 p.add_argument('--apple-double-files',action='store_true',help='macOS fixture has one ._ metadata file after each test file')
 p.add_argument('--case',choices=['normal','cancel','disconnect','timeout','no-medium'],default='normal')
 p.add_argument('--output',type=pathlib.Path)
@@ -28,6 +30,8 @@ cmd=[a.qemu,'-machine','q35,accel=tcg','-m','256M','-netdev','user,id=n','-devic
 '-device','qemu-xhci,id=usbhost','-device','usb-storage,id=storage,drive=data,bus=usbhost.0,port=1']
 if a.split_controller:cmd+=['-device','qemu-xhci,id=inputhost']
 cmd+=['-device','usb-kbd,id=keyboard,bus='+('inputhost.0' if a.split_controller else 'usbhost.0'),'-vga','std','-display','none','-debugcon',f'file:{log}','-global','isa-debugcon.iobase=0xe9','-qmp',f'unix:{qmp},server=on,wait=off','-no-reboot']
+if a.resolution:
+ w,h=map(int,a.resolution.split('x'));cmd+=['-global',f'VGA.xres={w}','-global',f'VGA.yres={h}','-global','VGA.vgamem_mb=64']
 with (out/'qemu.log').open('w') as err:
  proc=subprocess.Popen(cmd,stdout=err,stderr=err)
  try:
@@ -38,7 +42,9 @@ with (out/'qemu.log').open('w') as err:
     if marker in text[start:]:return text.index(marker,start)+len(marker)
     if time.monotonic()>deadline or proc.poll() is not None:raise RuntimeError('Missing '+marker+'\n'+text[-6000:])
     time.sleep(.02)
-  wait('RUNTIME_POLL_READY')
+  if a.case=='no-medium':
+   terminal=wait('Musha-OS halted');wait('MUSHA: RING_END',terminal)
+  else:wait('RUNTIME_POLL_READY')
   qs=socket.socket(socket.AF_UNIX);qs.settimeout(10);qs.connect(str(qmp));stream=qs.makefile('rwb');stream.readline()
   def control(name,args=None):
    stream.write((json.dumps({'execute':name,'arguments':args or {}})+'\n').encode());stream.flush()
@@ -61,19 +67,29 @@ with (out/'qemu.log').open('w') as err:
    if a.apple_double_files:index*=2
    wait(f'VIEWER_FRAME {view} {index:016X} {offset:016X} {len(payload):016X} {fnv(payload):016X}',start)
   if a.case=='no-medium':
-   frame('UNAVAILABLE');screen('no-medium')
+   text=log.read_text()
+   assert 'ERROR: storage: no readable boot media found' in text
+   assert 'MUSHA: OS_READY ' not in text and 'MUSHA: STARTUP_READY' not in text
+   assert 'VIEWER_FRAME' not in text and 'APP_ENTERING' not in text
+   assert text.index('XHCI_QUIESCED DMA_DISABLED') < text.index('ERROR: storage:') < text.index('Musha-OS halted')
+   if 'NET_DHCP_STARTED' in text: assert text.index('NET_QUIESCED DMA_DISABLED') < text.index('ERROR: storage:')
+   screen('no-medium');assert (sha(boot),sha(data))==hashes
+   (out/'result.json').write_text(json.dumps({'passed':True,'case':'required-boot-media-halt','dma_stopped_before_error':True,'no_app_or_viewer':True,'images_unchanged':True},indent=2)+'\n')
+   control('quit');proc.wait(timeout=5)
+   print('PASS: required boot media failure; DMA stopped before monochrome ERROR and halt')
+   raise SystemExit(0)
   else:
    frame('LIST');screen('list')
   if a.case in ('cancel','disconnect','timeout'):
    start=key('ret');wait('LIVE_STORAGE_WAIT',start)
    if a.case=='cancel':
-    start=key('esc');frame('LIST',start=start);start=key('ret');frame('PAGE',payload=b'Hello Musha-OS!\n',start=start)
+    start=key('esc');frame('LIST',start=start);start=key('ret');frame('PAGE',payload=usb_readme((root/'VERSION').read_text().strip())[:256],start=start)
    else:
     if a.case=='disconnect':control('device_del',{'id':'storage'})
     wait('INPUT_SOURCE_DETACHED',start);frame('UNAVAILABLE',start=start);screen(a.case)
     assert 'VIEWER_FRAME PAGE' not in log.read_text()[start:]
   elif a.case=='normal':
-   start=key('ret');frame('PAGE',payload=b'Hello Musha-OS!\n',start=start);screen('text')
+   start=key('ret');frame('PAGE',payload=usb_readme((root/'VERSION').read_text().strip())[:256],start=start);screen('text')
    start=key('esc');frame('LIST',start=start)
    if a.format=='exfat':
     start=key('down');frame('LIST',index=1,start=start);start=key('ret');chunk=bytes(range(256));frame('PAGE',1,payload=chunk,start=start);screen('binary')

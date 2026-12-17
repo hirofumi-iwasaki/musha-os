@@ -11,7 +11,7 @@ musha-framebuffer = { path = "../framebuffer" }
 
 musha-memory = { path = "../memory" }
 
-musha-platform = { path = "../platform" }
+musha-platform = { path = "../platform", features = ["bluetooth-security"] }
 
 musha-api = { path = "../api" }
 musha-input = { path = "../input" }
@@ -20,12 +20,33 @@ musha-xhci = { path = "../xhci" }
 
 musha-fs = { path = "../fs" }
 
-musha-net = { path = "../net" }
+musha-net = { path = "../net", optional = true }
 
 musha-viewer = { path = "../viewer" }
 
 [features]
+default = ["network"]
+# Normal images retain LAN; --no-default-features excludes its driver.
+network = ["dep:musha-net"]
 qemu-debug = []
+# Test-only halt after the real app exit line, before viewer repaint.
+app-log-screen-probe = []
+# Development fixture for firmware FS/GS selectors aliased by the OS TSS slot.
+segment-takeover-probe = ["qemu-debug"]
+# Fail before DMA admission to exercise LAN rejection -> application recovery.
+i218-nvm-reject-probe = ["i218-network", "qemu-debug"]
+# Disposable-image SETTINGS write/cleanup checks only; excluded from normal builds.
+settings-write-probe = ["qemu-debug"]
+settings-write-timeout = ["settings-write-probe"]
+settings-write-cancel = ["settings-write-probe"]
+settings-write-bounds = ["settings-write-probe"]
+settings-write-partial-metadata = ["settings-write-probe"]
+settings-recovery-stop-fail = ["settings-write-partial-metadata"]
+settings-recovery-reset-fail = ["settings-write-partial-metadata"]
+settings-recovery-identity-fail = ["settings-write-partial-metadata"]
+# Development-only configuration observation; never a distribution feature.
+startup-config-probe = ["qemu-debug", "file-viewer-probe"]
+startup-failure-probe = []
 # Screenshot-only exact GOP selection; never used in a distribution build.
 display-grid-probe = []
 fault-ud = ["qemu-debug"]
@@ -35,6 +56,8 @@ fault-pf = ["qemu-debug"]
 fault-ro = ["qemu-debug"]
 fault-nx = ["qemu-debug"]
 fault-guard = ["qemu-debug"]
+# Recursive frames overflow the runtime stack through __rust_probestack.
+fault-overflow = ["qemu-debug"]
 
 xhci-timeout = ["qemu-debug"]
 
@@ -46,15 +69,27 @@ input-persistent = ["qemu-debug"]
 
 storage-timeout = ["qemu-debug"]
 
-net-tx-timeout = ["qemu-debug"]
+net-tx-timeout = ["network", "qemu-debug"]
 
 app-step-error = ["qemu-debug"]
 
 # Experimental PHY identity probe only; does not enable I218 networking.
-i218-phy-probe = []
+i218-phy-probe = ["network"]
+# Managed-ME ULP exit then PHY identity only; no reset/link/DMA.
+i218-power-probe = ["i218-phy-probe"]
+# Experimental complete I218 backend; physical acceptance remains required.
+i218-network = ["i218-phy-probe"]
 
 # Opt-in QEMU EP0 wrap/short-response validation; excluded from normal images.
 usb-control-probe = ["qemu-debug"]
+usb-control-out-timeout = ["usb-control-probe"]
+usb-control-out-stall = ["usb-control-probe"]
+# Explicit development transport probe only; resets a matching USB HCI device.
+bluetooth-hci-probe = ["qemu-debug"]
+bluetooth-passkey-probe = ["qemu-debug", "file-viewer-probe"]
+bluetooth-gamepad-probe = ["external-elf-probe"]
+bluetooth-restart-probe = ["file-viewer-probe"]
+bluetooth-loan-restart-probe = ["external-elf-probe"]
 
 # Read-only PCI/SMBIOS evidence; no T2 MMIO, DMA or firmware commands.
 t2-diagnostics = []
@@ -98,6 +133,7 @@ ring3-lifecycle-kernel-fault = ["ring3-lifecycle-probe"]
 
 # Instrument the normal external-file path; no C1 payload or viewer probe dependency.
 external-elf-probe = ["qemu-debug"]
+app-recovery-stop-failure = ["external-elf-probe"]
 
 # QEMU-only malformed first Address Device context; exercise cleanup/continuation.
 usb-address-reject = ["qemu-debug"]

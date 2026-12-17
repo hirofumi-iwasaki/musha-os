@@ -1,7 +1,6 @@
 // Copyright 2026 Hirofumi Iwasaki
 // SPDX-License-Identifier: Apache-2.0
 use musha_api::{Application, Context, Error, Step};
-use musha_framebuffer::metrics as grid;
 #[cfg(any(feature = "live-file-probe", feature = "file-app-probe"))]
 mod stream_probe;
 pub(crate) const VIEWER: bool = (!cfg!(feature = "qemu-debug")
@@ -37,7 +36,7 @@ impl Diagnostic {
             return Ok(());
         }
         if self.file_handle.is_none() {
-            match ctx.file_open("/DIAGNOSE.TXT") {
+            match ctx.file_open("/README.TXT") {
                 Ok(handle) => self.file_handle = Some(handle),
                 Err(Error::Again) => return Ok(()),
                 Err(Error::NotFound | Error::Unsupported | Error::Io) => {
@@ -87,7 +86,13 @@ impl Diagnostic {
         crate::debug(&crate::cpu::hex(self.file_hash));
         crate::debug(b" CLOSED_HANDLE_REJECTED\n");
         if !VIEWER && ctx.screen_size().1 >= 508 {
-            ctx.text_grid("APP FILE READ OK", grid::LABEL, grid::FILE, [0, 240, 100]);
+            crate::bootlog::detail(
+                "storage",
+                format_args!(
+                    "README bytes={} hash=0x{:x}",
+                    self.file_bytes, self.file_hash
+                ),
+            );
         }
         Ok(())
     }
@@ -103,6 +108,10 @@ impl Application for Diagnostic {
         }
         #[cfg(any(feature = "live-file-probe", feature = "file-app-probe"))]
         if !VIEWER {
+            #[cfg(feature = "live-file-probe")]
+            if !crate::net::probe_address_ready() {
+                return Ok(());
+            }
             self.stream.step(files)?;
         }
         Ok(())
@@ -110,6 +119,10 @@ impl Application for Diagnostic {
     fn files_closed(&mut self, _ctx: &mut Context<'_>) {
         if VIEWER {
             self.viewer.closed(false);
+            if let Some(reason) = crate::xhci::session_end_reason() {
+                self.viewer
+                    .session_outcome(reason, crate::xhci::session_end_failed());
+            }
         }
     }
     fn init(&mut self, ctx: &mut Context<'_>) -> Result<(), Error> {
@@ -137,6 +150,7 @@ impl Application for Diagnostic {
             self.file_done = true;
         }
         if VIEWER && self.viewer.render_step(ctx)? {
+            crate::bootlog::overlay();
             crate::bootstate::frame();
             crate::debug(b"MUSHA: VIEWER_FRAME ");
             crate::debug(match self.viewer.view() {
@@ -159,13 +173,15 @@ impl Application for Diagnostic {
             crate::debug(b"\n");
         }
         while let Some(event) = ctx.next_key() {
-            crate::debug(if event.pressed {
-                b"MUSHA: APP_KEY_DOWN="
-            } else {
-                b"MUSHA: APP_KEY_UP="
-            });
-            crate::debug(&crate::cpu::hex(event.usage as u64));
-            crate::debug(b"\n");
+            if !crate::bluetooth::sensitive_input() {
+                crate::debug(if event.pressed {
+                    b"MUSHA: APP_KEY_DOWN="
+                } else {
+                    b"MUSHA: APP_KEY_UP="
+                });
+                crate::debug(&crate::cpu::hex(event.usage as u64));
+                crate::debug(b"\n");
+            }
             #[cfg(feature = "file-app-close")]
             if event.pressed && event.usage == 4 {
                 self.stream.request_close();
@@ -178,28 +194,7 @@ impl Application for Diagnostic {
                 self.exit_requested = true;
             }
             if !VIEWER && event.pressed {
-                let (width, height) = ctx.screen_size();
-                if grid::Metrics::new(width, height).rows > grid::KEY + grid::MARGIN {
-                    let m = grid::Metrics::new(width, height);
-                    let py = m.y(grid::KEY);
-                    if py + m.line_pitch <= height {
-                        ctx.rectangle(
-                            m.x(grid::LABEL),
-                            py,
-                            m.x(m.status_end_column().saturating_sub(grid::LABEL)),
-                            m.line_pitch,
-                            [12, 20, 32],
-                        )?;
-                    }
-                    ctx.text_grid("KEY CODE", grid::LABEL, grid::KEY, [0, 220, 240]);
-                    ctx.text_grid(
-                        core::str::from_utf8(&crate::cpu::hex(event.usage as u64))
-                            .map_err(|_| Error::Invalid)?,
-                        grid::VALUE,
-                        grid::KEY,
-                        [0, 220, 240],
-                    );
-                }
+                crate::bootlog::detail("input", format_args!("key usage=0x{:x}", event.usage));
             }
         }
         if self.complete {
@@ -252,16 +247,7 @@ impl Application for Diagnostic {
             return Ok(Step::Continue);
         }
         let bytes = ctx.arena_bytes();
-        if !VIEWER {
-            ctx.text_grid("ARENA BYTES", grid::LABEL, grid::ARENA, [0, 220, 240]);
-            let digits = crate::cpu::hex(bytes as u64);
-            ctx.text_grid(
-                core::str::from_utf8(&digits).map_err(|_| Error::Invalid)?,
-                grid::VALUE,
-                grid::ARENA,
-                [0, 220, 240],
-            );
-        }
+        crate::bootlog::detail("memory", format_args!("arena bytes={}", bytes));
         let digits = crate::cpu::hex(bytes as u64);
         crate::debug(b"MUSHA: ARENA_BYTES=");
         crate::debug(&digits);
@@ -280,7 +266,7 @@ impl Application for Diagnostic {
             let _ = ctx.file_close(handle);
         }
         if self.complete && !VIEWER {
-            ctx.text_grid("APP COMPLETE", grid::LABEL, grid::APP, [0, 240, 100]);
+            crate::bootlog::phase("app", "complete");
         }
     }
 }

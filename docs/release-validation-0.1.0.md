@@ -1,5 +1,7 @@
 # v0.1.0 validation record / 検証記録
 
+Status: record (2026-10-15)
+
 Historical filename note (2026-10-14): recorded screens used `MUSHA.TXT`; new candidates use `DIAGNOSE.TXT`. Historical observations below are unchanged.
 
 当時のファイル名は `MUSHA.TXT`。2026-10-14以降の候補は `DIAGNOSE.TXT` を使用します。過去の実機・検証記録は変更していません。
@@ -25,7 +27,7 @@ Physical H19 EFI: 302080 bytes, SHA-256
 The MacBook Pro 2018 user reported A, Shift+A and Esc working on Lenovo 17EF:6009.
 Photographs IMG_7540–IMG_7552 show input on C0, SanDisk 0781:55A9 reads on C2,
 MUSHA.TXT length 16, hash `9A42A948C590F507`, and session completion.
-See [H19 hardware evidence](pci-h19-hardware-results.md).
+See [H19 hardware evidence](history/pci-h19-hardware-results.md).
 This does not claim that a newly timestamped release file was independently booted on hardware.
 
 ## Publication gates and durable evidence

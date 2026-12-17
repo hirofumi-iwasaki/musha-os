@@ -1,3 +1,36 @@
+# File viewer / ファイルビューアー
+
+## English
+
+Status: v0.4.0 stage5 local checkpoint. The viewer remains read-only and root-only. AUTORUN.ELF runs automatically once at boot. Normal exit0/nonzero, recoverable user fault or invalid ELF returns to a fresh viewer after device stop, mapping rollback and arena scrub. Enter on a selected .ELF requests execution through the same bounded reader/ELF/NOTE checks; other files open for reading. Full local FAT32/exFAT/QEMU regression passes; physical acceptance remains open; see [stage5 checkpoint](stage5-0.4.0-progress.md). P requests the partial LE service; missing adapter/secure entropy visibly refuses it. A validated keyboard map and durable owned record are required before notifications become input; actual Bluetooth/reference-device execution is unverified. Six-digit entry uses the existing keyboard consumer, Enter/Esc/30s timeout and no entered-digit display; see [stage6 limits](stage6-0.4.0-progress.md). DOCS is read on the host because subdirectory browsing is not supported. README.TXT remains the normal root document.
+
+The viewer lists root files from the first available FAT32/exFAT medium; selection constraints follow [stream file API](stream-file-api.md). An external USB Boot Keyboard is currently required; internal T2 input is later work.
+
+| Key | List | Contents |
+|---|---|---|
+| Up/Down | Previous/next file | Previous/next256 bytes |
+| Page Up/Down | Move10 items | Previous/next256 bytes |
+| Home | First item | File start |
+| End | Last item | No action |
+| Enter | Launch selected .ELF; read other files | No action |
+| Left/Right | Previous/next portion of selected name | Same |
+| Esc/Backspace | No action | Return/cancel pending read |
+| Q | End session | Same |
+
+One action per press; no held-key repeat. Data is hex plus ASCII, decimal position above/hex offsets per row. Bytes start..end excludes end. EOF and empty files have explicit states. Pending reads clear the page so a failed request never leaves old contents displayed.
+
+Limits:128 root files,10 list rows/page, no subdirectory navigation. List shows47 name characters plus~ truncation, ID and size. Full selected UTF-16 name is escaped in72-character slices: printable ASCII is drawn, other units (including each surrogate and backslash) use uXXXX escapes. Selection uses API IDs, never displayed text. Files≤64 MiB, pages256 bytes, no whole-file allocation. Page deadline10s cancels on timeout; USB timeout ends media session. Backward movement closes/reopens and skips sequential pages, so distant seeks can reach deadline. Disconnect/input end invalidates IDs/data and asks for reboot; no automatic reattach recovery.640x480 is the visibility baseline; smaller modes clip safely without guaranteeing all text fits.
+
+Implementation: fixed-state musha-viewer uses Application::files, not direct USB. Canceled in-flight requests retain DMA until completion; new open waits Again. Draw slices clear≤8192 pixels or render≤80 characters; text_at accepts scale1–4/clips outside bounds. Viewer<16 KiB plus256-byte read buffer. Normal build suppresses the old post-discovery diagnostics but retains discovery/RAM/network/shutdown. qemu-debug/t2-diagnostics keep their diagnostic UI; file-viewer-probe adds frame-completion logs and unbounded input. FNV page hashes check bytes, not cryptographic authenticity.
+
+Historical checkpoint evidence below belongs to v0.2.0, not a v0.4.0 acceptance claim: host224 and seven QEMU viewer configurations plus two cooperative I/O runs (257 UDP echoes each), normal/debug pixel agreement and a recorded old EFI hash. Cases covered paging/EOF/empty/128entries/duplicate displayed names/Unicode/name scroll/oversize/cancellation/timeouts/corruption/disconnect; drawing1x1/640x480/1280x800 guards/stride/scales/ASCII. QEMU selected FAT32 and five exFAT files, fragmented last page/long name/empty/ValidDataLength zero fill, same/split xHCI, cancel/reopen/disconnect/fault-timeout/no medium, readonly image hashes. These old results are preserved, not reused for the new marker candidate.
+
+Development rerun: build musha-boot with file-viewer-probe, generate a new boot image and exFAT fixture, then run tools/smoke-viewer.py with firmware-dir/boot-image/data-image. Add split-controller for separate input. cancel/disconnect use file-viewer-probe,live-file-probe; timeout uses file-viewer-probe,file-app-timeout. FAT32 uses --format fat32 and a generated FAT32 data image; no-medium uses a boot-checksum-corrupt data fixture. Follow the actual workflow for full commands. New standard-formatter media and real display/input remain owner hardware gates. No USB update is performed by this guide.
+
+## 日本語
+
+状態：v0.4.0工程5のローカル到達点。root読出し専用viewerを保持。起動時AUTORUN.ELFを1回自動実行し、exit0/非0・回復可能なuser fault・ELF拒否後は機器停止・mapping rollback・arena scrub後に新しいviewerへ復帰する。選択した.ELFのEnterは同じ上限付きreader/ELF/NOTE検証で実行し、他のfileは読出す。FAT32/exFATの全ローカルQEMU回帰は合格し、実機受入は残件。[工程5checkpoint](stage5-0.4.0-progress.md)参照。Pは部分実装のLE serviceを要求し、adapter/安全な乱数不足は可視拒否。map検証と所有recordのdurable保存前は通知を入力へ通さず、実BT/対象機は未確認。6桁入力は既存keyboard consumerを捕捉しEnter/Esc/30秒期限に対応、入力数字は表示しません。[工程6の制限](stage6-0.4.0-progress.md)参照。DOCSはhostで読みsubdirectory閲覧は未対応。通常root文書はREADME.TXTです。下記の日付付きv0.2.0操作表・結果は歴史記録として保持し、現在のELF Enter仕様と区別します。
+
 # ファイル一覧・内容表示（工程6）
 
 2026-10-12。`release/0.2.0` の通常版に組み込む読出し専用ビューアー。

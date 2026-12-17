@@ -1,5 +1,42 @@
 # Hardware diagnostics / 実機診断
 
+Status: current (single boot-log contract, 2026-10-16)
+
+## English — current v0.4.0 display
+
+Use the [single sequential boot log](boot-log.md) and [record template](hardware-test-record-template.md) for newly built v0.4.0 diagnostics. Startup, device decisions, application output and fatal errors share one white-on-black console across the GOP frame. It begins at the top-left cell without a startup background fill; each printed cell paints its own background. Lines wrap, and the console scrolls when full. There are no left/right panels, rotating diagnostic pages, colored status words, separate application box, ready footer or red exception band. The existing 6x8 font/height-based scale is retained; framebuffer WC mapping and actual display details must be recorded from the tested build, not inferred from appearance.
+
+Set `log=devices` in the identified FAT32 boot volume's SETTINGS/CONFIG.TXT, recording exact bytes/hash and EFI/features/source. Devices gives one PM-timestamped identity/decision line per device; `log=trace` adds detailed transfer, stage, timing and inventory records. Use trace when the fields below are not in the concise devices line. Capture PCI IDs/revision/BDF, USB IDs/controller/port/route/speed, GOP and memory geometry, storage capacity/marker hash, input selection, LAN/BT decisions and confirmed stop/failure reasons as sequential lines. A summary count or an empty field does not establish compatibility. Hexadecimal IDs/addresses are distinct from decimal vector numbers and PM times; preserve the complete printed line and its prefix.
+
+The 64 KiB ring retains all levels including trace as whole records even when a quieter level hides them; eviction removes complete oldest records. Pre-EBS events retain an early flag and display 0 ms, not measured elapsed time. F8/8 startup override exposes trace detail through the same formatter; firmware recognition must still be recorded. No serial/UDP/file mirror is promised in this version: serial mirroring is a v0.5.0 goal. Screen scrolling can remove an early line, so preserve the complete capture and any available ring dump; do not reconstruct a missing observation from a later success. When the viewer owns the screen, its existing layout applies. A viewer-launched application clears the console to black and starts at the top; app return lets the viewer repaint.
+
+Readiness marks required USB-host/boot-media/keyboard discovery, before app launch; ready level still shows app start/exit/fault/rejection and raw output. Optional LAN/BT reporting does not define that boundary. Required failures appear at every level as `ERROR: <subsystem>: <reason>` and `Musha-OS halted`. Kernel exceptions include their name and decimal vector, error or `n/a`, RIP and CR2 fields; CR2 is meaningful for a page fault, not evidence of a page fault for another vector. Optional LAN/BT unavailability remains a reasoned phase event; a continued boot does not prove those devices work. App exit/fault/refusal is appended to the same log after the relevant cleanup decision. Do not infer DMA stop merely from a CPU exception or app termination.
+
+The new mapping sets PAT entry 1 to WC after ExitBootServices and before OS page-table construction. IA32_PAT is written once; a separate temporary MTRR disable/restore uses two writes and restores its original value. Devices/trace exposes the read-back result only after installed GOP pages are checked as index 1/RW/NX and USB/LAN DMA pages as strong UC/RW/NX. Other seven PAT entries and RAM WB selection are preserved. PAT0=WB is required for CR3/nonleaf page walks. Firmware-table audit failure, an existing entry-1 mapping, PAT0 other than WB, or unsupported CPU/cache prerequisites explicitly refuses the transition. A post-write PAT or MTRR read-back mismatch enters a cache-disabled no-return stop, without another PAT rollback write or unsafe normal logging/cache re-enable.
+
+Final local evidence (`out/pat-entry1-final-v2/verification.json`): 438 workspace tests (including the 26 memory tests), seven startup-level/F8/8 QEMU cases and seven full-pixel comparisons passed, with source unchanged. Earlier checkpoints overlap and are not added to these counts. Actual PAT before `0007040600070406` → requested/readback `0007040600070106`, PAT-writes=1, MTRR-restored=true, firmware-tables=1028, GOP-pages=4096 and leaf-verified=true. This is BSP-only local validation; physical effective WC and rendering speed remain unverified. Older existing-entry/UC-fallback EFIs, screenshots and recordings are historical evidence for their exact builds, not this update. New hardware acceptance stays PENDING. Keep [historical hardware status](hardware-verification-status.md) and version-specific acceptance separate. [PCI notes](pci.md), [NUC5 capture history](nuc5-diagnostic-capture.md) and the original records below preserve older diagnosis. Published v0.3.0 formatter trials continue to use their unchanged EFI and viewer-arrival criterion.
+
+## 日本語 — 現行v0.4.0表示
+
+新規v0.4.0診断は[単一逐次bootlog](boot-log.md)と[記録様式](hardware-test-record-template.md)を使用。起動・device判断・app出力・致命errorをGOP全体の白文字/黒背景consoleへ追記します。左上から始め起動時背景全消去はせず、描くcellの背景だけを塗り、桁折返し/行scrollします。左右panel・診断巡回page・色付き状態語・独立app枠・ready footer・赤例外帯は使いません。従来6x8 font/高さ由来scaleを保持し、framebuffer WCとdisplay値は実buildの記録で確認します。
+
+識別したFAT32起動媒体のSETTINGS/CONFIG.TXTへ`log=devices`を設定し、正確な内容/hash・EFI/features/sourceを保存。devicesは機器ごとの識別/判断をPM時刻付き1行に集約。`log=trace`で詳細transfer/stage/timingと一覧を追加し、以下の項目が簡潔なdevices行に無ければtraceで採取します。PCI ID/revision/BDF、USB ID/controller/port/route/speed、GOP/memory、容量/marker hash、入力元、LAN/BT判断、停止確認/失敗理由を撮影。件数や空欄を互換成功にせず、16進ID/addressと10進vector/PM時刻を区別して行全体を転記します。
+
+64 KiB ringはquiet側で画面に出さないtraceまでの全eventも保持し、古いrecord単位で退役。EBS前eventはearly flagを保持し0 ms表示で、実測経過時間ではありません。F8/8の起動overrideは同formatterのtrace詳細を表示し、firmwareでの認識結果も記録。serialはv0.5.0目標で、現版のserial/UDP/file mirrorを約束しません。scrollで早期行は画面から消えるため動画・取得できたring dumpを保存し、後の成功から欠落値を作りません。viewer所有中は従来viewer layout。viewer起動appはconsoleを黒へclearして先頭から出力し、復帰でviewerが再描画。
+
+readyは必須USB host/起動媒体/keyboard探索完了をapp開始前に示し、readyでもapp開始/終了/fault/拒否・生出力を表示。任意LAN/BTの報告とは境界を分けます。必須失敗は全levelで`ERROR: <subsystem>: <reason>`と`Musha-OS halted`。kernel例外は名前/10進vector/error又はn/a/RIP/CR2を記録し、CR2はpage fault以外をpage faultと判断する根拠にしません。LAN/BT任意機器は理由付きphase行で、boot継続は通信成功ではありません。app終了/fault/拒否も同logへcleanup判断後に追記。CPU例外やapp終了だけでDMA停止を推測しません。
+
+新mappingはExitBootServices後・OS page table構築前にPAT entry 1をWCへ設定します。IA32_PAT書込みは1回で、別途MTRRを一時無効化/復元する2回の書込み後に元値を保持。devices/traceの読戻し結果は、導入済GOP全pageのindex 1/RW/NXとUSB/LAN DMA全pageのstrong UC/RW/NXを検査してから公開します。他7PAT entryとRAM WB選択は保持。CR3/nonleaf page walkはPAT0=WBを必須とし、firmware table監査不能・既存entry 1 mapping・PAT0がWB以外・CPU/cache前提不足は明示拒否。書込み後のPAT又はMTRR読戻し不一致はcache無効のno-return停止とし、追加PAT rollback書込みや危険な通常log/cache再有効化を行いません。
+
+最終local証拠（`out/pat-entry1-final-v2/verification.json`）はworkspace438件（memory26件を内包）・起動5level/F8/8のQEMU7件・全pixel比較7件が合格し、source不変。重複する旧checkpointは加算しません。実PATは`0007040600070406`→要求/読戻し`0007040600070106`、PAT-writes=1、MTRR-restored=true、firmware-tables=1028、GOP-pages=4096、leaf-verified=trueです。BSPのみのlocal検証で、実機の実効WC・描画速度は未確認。既存entry/UC fallbackの旧EFI・画像・動画は各build当時の証拠であり、今回更新の証拠にはしません。新実機受入はPENDING。[過去実機状況](hardware-verification-status.md)と版毎受入を分離し、[PCI](pci.md)・[NUC5採取履歴](nuc5-diagnostic-capture.md)・以下原記録を保持。公開v0.3.0 formatter試験は元EFIとviewer到達条件のままです。
+
+## Historical display and validation / 従来表示と検証の原記録
+
+The complete previous text below describes its dated builds and is preserved verbatim. Its panel coordinates, colors, screenshots and status words do not specify the new boot log. / 以下の従来本文は当時のbuildの記録として全体を保持。panel座標・色・写真・状態語を新bootlogの仕様にしません。
+
+
+Status: current
+
 > Development update: [boot policy 3.0](boot-readiness-policy.md), [ABI candidates](application-abi.md), [SDK](sdk.md). A/B is static/cooperative; Ring 3 remains pending.
 > 開発更新：[起動方針3.0](boot-readiness-policy.md)・[ABI候補](application-abi.md)・[SDK](sdk.md)。Ring 3は後続です。
 
@@ -115,3 +152,9 @@ debugビルドでは終了時（またはアプリ失敗時）に`MUSHA: DIAG ..
 通常の再検証コマンドは上記を使用する。最初に`qemu-debug`でbuildしEFIを配置する。image生成は既存ファイルを置換しないため、新しい出力名を使う。fault試験は各featureが必要（`fat-corrupt`は破損fixtureを使用）。最後は`sh tools/build-esp.sh`で通常版へ戻す。故障注入版から実物USBを準備しない。firmware・QEMUのパスは環境に合わせる。
 
 現行パネルは上記の共通グリッドで配置します。未調査はNOT PROBED、調査中はPROBING、探索済みはSCANNED、入力先は*ACTIVEです。[複数コントローラーとハブ対応](usb-multi-controller-hub-plan.md)を参照してください。
+
+## Related PCI and NUC5 records / 関連PCI・NUC5記録
+
+- [PCI diagnostic inventory](pci.md): current diagnostic interpretation / 診断inventory解釈。
+- [NUC5 diagnostic capture history](nuc5-diagnostic-capture.md): dated capture procedures, not current acceptance requirements / 当時の採取手順。現受入条件とは区別。
+- [Current release scope](release-scope-0.4.0.md) / 現行受入範囲。

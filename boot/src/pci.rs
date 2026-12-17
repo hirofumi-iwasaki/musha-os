@@ -3,7 +3,6 @@
 //! PCI configuration mechanism 1: segment zero, firmware-configured buses.
 use core::arch::asm;
 use musha_framebuffer::Framebuffer;
-use musha_framebuffer::metrics as grid;
 
 // The boot CPU is the sole caller; interrupts stay disabled. CF8/CFC transactions
 // cannot interleave. Discovery does not size BARs or reconfigure buses.
@@ -25,10 +24,11 @@ fn field(label: &[u8], value: u64) {
     super::debug(label);
     super::debug(&super::cpu::hex(value));
 }
-pub(crate) fn diagnose(fb: Framebuffer, selected: Controller) {
+pub(crate) fn diagnose(_fb: Framebuffer, selected: Controller) {
     let mut count = 0u64;
     let mut xhci = 0u64;
     let mut intel_lan = 0u64;
+    let mut ethernet = 0u64;
     for bus in 0..=255u8 {
         for device in 0..32u8 {
             // PCI functions are present only if function zero exists.
@@ -43,29 +43,55 @@ pub(crate) fn diagnose(fb: Framebuffer, selected: Controller) {
                 if id as u16 == 0xffff {
                     continue;
                 }
-                let class = unsafe { read(bus, device, function, 8) } >> 8;
+                let class_revision = unsafe { read(bus, device, function, 8) };
+                let class = class_revision >> 8;
+                let revision = class_revision as u8;
                 count += 1;
+                crate::bootlog::device(
+                    "pci",
+                    format_args!(
+                        "{:02x}:{:02x}.{} {:04x}:{:04x} revision={:02x} class={:06x}",
+                        bus,
+                        device,
+                        function,
+                        id as u16,
+                        id >> 16,
+                        revision,
+                        class
+                    ),
+                );
                 if class == 0x0c0330 {
                     let bdf = ((bus as u16) << 8) | ((device as u16) << 3) | function as u16;
                     let active = selected.base != 0
                         && selected.bus == bus
                         && selected.device == device
                         && selected.function == function;
-                    crate::diagnostics::controller(xhci as usize, id, bdf, active);
+                    crate::diagnostics::controller(xhci as usize, id, bdf, revision, active);
                     if active {
-                        crate::diagnostics::pci(2, id, bdf);
+                        crate::diagnostics::pci(2, id, bdf, revision);
                     }
                     xhci += 1;
                 }
-                if class >> 8 == 0x0200 && id as u16 == 0x8086 {
-                    if intel_lan == 0 {
+                if class >> 8 == 0x0200 {
+                    if ethernet == 0 {
                         crate::diagnostics::pci(
                             3,
                             id,
                             ((bus as u16) << 8) | ((device as u16) << 3) | function as u16,
+                            revision,
                         );
                     }
-                    intel_lan += 1;
+                    crate::diagnostics::observation(format_args!(
+                        "ETH {:04X}:{:04X} REV {:02X} BDF {:04X}",
+                        id as u16,
+                        id >> 16,
+                        revision,
+                        ((bus as u16) << 8) | ((device as u16) << 3) | function as u16
+                    ));
+                    ethernet += 1;
+                    if id as u16 == 0x8086 {
+                        intel_lan += 1;
+                    }
                 }
                 field(
                     b"MUSHA: PCI BDF=",
@@ -73,6 +99,7 @@ pub(crate) fn diagnose(fb: Framebuffer, selected: Controller) {
                 );
                 field(b" ID=", id as u64);
                 field(b" CLASS=", class as u64);
+                field(b" REV=", revision as u64);
                 super::debug(b"\n");
             }
         }
@@ -82,34 +109,10 @@ pub(crate) fn diagnose(fb: Framebuffer, selected: Controller) {
     field(b" XHCI=", xhci);
     field(b" INTEL_LAN=", intel_lan);
     super::debug(b"\nMUSHA: PCI_ENUMERATION_OK\n");
-    // Discovery is diagnostic: zero devices in a class is reported, not treated
-    // as proof of a working driver or as a reason to stop unrelated hardware.
-    unsafe {
-        fb.text_grid("PCI DEVICES", grid::LABEL, grid::PCI, fb.color(0, 220, 240));
-        let digits = super::cpu::hex(count);
-        fb.text_grid(
-            core::str::from_utf8_unchecked(&digits),
-            grid::VALUE,
-            grid::PCI,
-            fb.color(0, 220, 240),
-        );
-        fb.text_grid("XHCI", grid::LABEL, grid::XHCI, fb.color(0, 220, 240));
-        let digits = super::cpu::hex(xhci);
-        fb.text_grid(
-            core::str::from_utf8_unchecked(&digits),
-            grid::VALUE,
-            grid::XHCI,
-            fb.color(0, 220, 240),
-        );
-        fb.text_grid("INTEL LAN", grid::LABEL, grid::LAN, fb.color(0, 220, 240));
-        let digits = super::cpu::hex(intel_lan);
-        fb.text_grid(
-            core::str::from_utf8_unchecked(&digits),
-            grid::VALUE,
-            grid::LAN,
-            fb.color(0, 220, 240),
-        );
-    }
+    crate::bootlog::device(
+        "pci",
+        format_args!("devices={} xhci={} intel-lan={}", count, xhci, intel_lan),
+    );
 }
 
 pub(crate) use musha_platform::controllers::{Controller, Controllers, MAX_CONTROLLERS};
@@ -1364,3 +1367,74 @@ pub(crate) fn route_intel_ports(c: Controller) -> bool {
     ));
     e.writes != 0
 }
+
+/// I218/PCH-LPT flash is BAR1 (FreeBSD if_em.h EM_BAR_TYPE_FLASH=0x14).
+/// Copy only the matching segment-zero BDF's firmware-described MMIO range.
+#[cfg(feature = "i218-network")]
+pub(crate) unsafe fn nic_flash(bs: *mut r_efi::efi::BootServices, nic: Controller) -> Controller {
+    use r_efi::{efi, protocols::pci_io};
+    unsafe {
+        if nic.base == 0 || read(nic.bus, nic.device, nic.function, 0) != 0x15a38086 {
+            return Controller::NONE;
+        }
+        let mut guid = pci_io::PROTOCOL_GUID;
+        let mut count = 0;
+        let mut handles = core::ptr::null_mut();
+        if ((*bs).locate_handle_buffer)(
+            efi::BY_PROTOCOL,
+            &mut guid,
+            core::ptr::null_mut(),
+            &mut count,
+            &mut handles,
+        )
+        .is_error()
+            || handles.is_null()
+        {
+            return Controller::NONE;
+        }
+        let mut result = Controller::NONE;
+        if count <= 1024 {
+            for handle in core::slice::from_raw_parts(handles, count) {
+                let mut raw = core::ptr::null_mut();
+                if ((*bs).handle_protocol)(*handle, &mut guid, &mut raw).is_error() || raw.is_null()
+                {
+                    continue;
+                }
+                let p = raw as *mut pci_io::Protocol;
+                let (mut segment, mut bus, mut device, mut function) = (0, 0, 0, 0);
+                if ((*p).get_location)(p, &mut segment, &mut bus, &mut device, &mut function)
+                    .is_error()
+                    || (segment, bus, device, function)
+                        != (
+                            0,
+                            nic.bus as usize,
+                            nic.device as usize,
+                            nic.function as usize,
+                        )
+                {
+                    continue;
+                }
+                let mut resources = core::ptr::null_mut();
+                if ((*p).get_bar_attributes)(p, 1, core::ptr::null_mut(), &mut resources).is_error()
+                    || resources.is_null()
+                {
+                    break;
+                }
+                let range = musha_platform::bar_resource(core::slice::from_raw_parts(
+                    resources as *const u8,
+                    48,
+                ));
+                ((*bs).free_pool)(resources);
+                if let Some((base, bytes)) = range {
+                    result = Controller { base, bytes, ..nic };
+                }
+                break;
+            }
+        }
+        ((*bs).free_pool)(handles.cast());
+        result
+    }
+}
+
+#[path = "pci/realtek.rs"]
+pub(crate) mod realtek;

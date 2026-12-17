@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cooperative QEMU 82574 session; optional I218 PHY probe, no I218/I219 networking.
 use crate::{BootInfo, acpi, pci};
-use musha_framebuffer::metrics as grid;
 #[cfg(feature = "i218-phy-probe")]
 mod i218;
 use core::{
@@ -11,13 +10,17 @@ use core::{
 };
 use musha_net::{BUFFER_BYTES, DMA_BYTES, RX_BUFFERS, RX_COUNT, TX_BUFFERS, TX_COUNT, TX_RING};
 static BDF: AtomicU32 = AtomicU32::new(u32::MAX);
+static I218_QUARANTINED: AtomicU32 = AtomicU32::new(0);
 static USB_BDF: AtomicU32 = AtomicU32::new(u32::MAX);
 unsafe extern "C" {
-    fn musha_lwip_init(mac: *const u8) -> i32;
+    fn musha_lwip_init(mac: *const u8, echo_enabled: i32) -> i32;
+    fn musha_lwip_stop();
     fn musha_lwip_poll(ms: u32);
     fn musha_lwip_input(bytes: *const u8, length: u16) -> i32;
     fn musha_lwip_tx(bytes: *mut u8, capacity: u16) -> i32;
     fn musha_lwip_counters(out: *mut u32);
+    fn musha_lwip_address(out: *mut u8) -> i32;
+    fn musha_lwip_dhcp_state() -> u32;
 }
 #[unsafe(no_mangle)]
 extern "C" fn musha_lwip_assert() -> ! {
@@ -47,6 +50,8 @@ extern "C" fn musha_lwip_assert() -> ! {
 struct Nic {
     c: pci::Controller,
     dma: usize,
+    flash: pci::Controller,
+    pch: bool,
 }
 impl Nic {
     fn read(&self, r: usize) -> u32 {
@@ -88,35 +93,69 @@ impl Nic {
         unsafe {
             pci::disable_dma(self.c);
         }
-        unsafe { pci::read(self.c.bus, self.c.device, self.c.function, 4) & 4 == 0 }
-    }
-    fn initialize(&self, t: &mut acpi::Time) -> Result<(), &'static str> {
-        crate::diagnostics::net_stage("RESET");
-        self.write(0xd8, u32::MAX);
-        self.write(0x100, 0);
-        self.write(0x400, 0);
-        self.write(0, self.read(0) | (1 << 26));
-        self.wait(t, 0, 1 << 26, 0, 100)?;
-        crate::diagnostics::net_stage("EEPROM / MAC");
-        self.wait(t, 0x10, 1 << 9, 1 << 9, 1000)?;
-        self.write(0xd8, u32::MAX);
-        self.write(0xe0, 0);
-        let lo = self.read(0x5400);
-        let hi = self.read(0x5404);
-        let mac = [
-            lo as u8,
-            (lo >> 8) as u8,
-            (lo >> 16) as u8,
-            (lo >> 24) as u8,
-            hi as u8,
-            (hi >> 8) as u8,
-        ];
-        if hi & (1 << 31) == 0 || mac[0] & 1 != 0 || mac == [0; 6] {
-            return Err("MAC");
+        let bme_off = unsafe { pci::read(self.c.bus, self.c.device, self.c.function, 4) & 4 == 0 };
+        if self.pch {
+            struct Stop<'a>(&'a Nic);
+            impl musha_net::i218::Io for Stop<'_> {
+                fn read(&mut self, r: usize) -> Result<u32, musha_net::i218::Error> {
+                    Ok(self.0.read(r))
+                }
+                fn write(&mut self, r: usize, v: u32) -> Result<(), musha_net::i218::Error> {
+                    self.0.write(r, v);
+                    Ok(())
+                }
+                fn delay_us(&mut self, _: u32) -> Result<(), musha_net::i218::Error> {
+                    Err(musha_net::i218::Error::Clock)
+                }
+            }
+            return musha_net::i218::link::stop_master(&mut Stop(self), bme_off).is_ok();
         }
-        crate::diagnostics::net_stage("LINK");
-        self.write(0, self.read(0) | (1 << 6));
-        self.wait(t, 8, 2, 2, 3000)?;
+        bme_off
+    }
+    fn initialize(&self, t: &mut acpi::Time, echo_enabled: bool) -> Result<(), &'static str> {
+        let init_start = t.now()?;
+        #[cfg(feature = "i218-nvm-reject-probe")]
+        {
+            return Err("I218 SOFTWARE NVM CONFIG REQUIRED");
+        }
+        let mac = if self.pch {
+            #[cfg(feature = "i218-network")]
+            {
+                i218::initialize(self.c, self.flash, t)?
+            }
+            #[cfg(not(feature = "i218-network"))]
+            {
+                return Err("I218 NETWORK DISABLED");
+            }
+        } else {
+            crate::diagnostics::net_stage("RESET");
+            self.write(0xd8, u32::MAX);
+            self.write(0x100, 0);
+            self.write(0x400, 0);
+            self.write(0, self.read(0) | (1 << 26));
+            self.wait(t, 0, 1 << 26, 0, 100)?;
+            crate::diagnostics::net_stage("EEPROM / MAC");
+            self.wait(t, 0x10, 1 << 9, 1 << 9, 1000)?;
+            self.write(0xd8, u32::MAX);
+            self.write(0xe0, 0);
+            let lo = self.read(0x5400);
+            let hi = self.read(0x5404);
+            let mac = [
+                lo as u8,
+                (lo >> 8) as u8,
+                (lo >> 16) as u8,
+                (lo >> 24) as u8,
+                hi as u8,
+                (hi >> 8) as u8,
+            ];
+            if hi & (1 << 31) == 0 || mac[0] & 1 != 0 || mac == [0; 6] {
+                return Err("MAC");
+            }
+            crate::diagnostics::net_stage("LINK");
+            self.write(0, self.read(0) | (1 << 6));
+            self.wait(t, 8, 2, 2, 3000)?;
+            mac
+        };
         crate::diagnostics::net_stage("DMA / LWIP");
         // DMA storage is permanent, dedicated, below 4GiB and mapped UC/RW/NX.
         // No Rust references are formed to device-owned descriptors or buffers.
@@ -149,6 +188,9 @@ impl Nic {
         for i in 0..128 {
             self.write(0x5200 + i * 4, 0);
         }
+        if self.pch && t.now()?.saturating_sub(init_start) >= 5000 {
+            return Err("I218 INIT BUDGET 5S");
+        }
         unsafe {
             asm!("mfence", options(nostack));
             pci::enable_dma(self.c);
@@ -156,12 +198,37 @@ impl Nic {
         if unsafe { pci::read(self.c.bus, self.c.device, self.c.function, 4) } & 4 == 0 {
             return Err("BUS MASTER");
         }
-        self.write(0x400, 2 | 8 | (0x10 << 4) | (0x40 << 12));
+        self.write(
+            0x400,
+            2 | 8 | ((if self.pch { 15 } else { 16 }) << 4) | (0x40 << 12),
+        );
         self.write(0x100, 2 | (1 << 15) | (1 << 26));
-        if unsafe { musha_lwip_init(mac.as_ptr()) } != 0 {
+        unsafe {
+            musha_lwip_poll(crate::bootstate::epoch_now().ok_or("CLOCK")? as u32);
+        }
+        if unsafe { musha_lwip_init(mac.as_ptr(), i32::from(echo_enabled)) } != 0 {
             return Err("LWIP INIT");
         }
-        crate::debug(b"MUSHA: NET_READY IP=10.0.2.15 UDP=12345\n");
+        crate::bootlog::summary_phase(
+            "lan",
+            if echo_enabled {
+                "link ready; echo enabled; DHCP pending"
+            } else {
+                "link ready; echo disabled; DHCP pending"
+            },
+        );
+        crate::bootlog::device(
+            "lan",
+            format_args!(
+                "{} {:02x}:{:02x}.{} link up; echo {}; DHCP pending",
+                if self.pch { "I218-V" } else { "82574" },
+                self.c.bus,
+                self.c.device,
+                self.c.function,
+                if echo_enabled { "enabled" } else { "disabled" }
+            ),
+        );
+        crate::debug(b"MUSHA: NET_DHCP_STARTED NO_ADDRESS\n");
         Ok(())
     }
 }
@@ -177,6 +244,10 @@ pub(crate) struct Session {
     pending: Option<musha_net::TxFlight>,
     polls: u64,
     stopped: bool,
+    address: [u8; 4],
+    address_wait: u64,
+    dhcp_state: u32,
+    echo_enabled: bool,
 }
 impl Session {
     pub(crate) fn start(
@@ -184,19 +255,27 @@ impl Session {
         time: &mut acpi::Time,
     ) -> Result<Option<Self>, &'static str> {
         crate::diagnostics::net_stage("RESOURCE / INITIALIZE");
+        if I218_QUARANTINED.load(Ordering::Relaxed) != 0 {
+            return Err("I218 QUARANTINED");
+        }
         let c = info.nic;
         if c.base == 0 {
+            crate::bootlog::phase("lan", "not available (no supported controller)");
             crate::diagnostics::net_stage("DRIVER UNSUPPORTED / ABSENT");
             crate::debug(b"MUSHA: NET_UNSUPPORTED\n");
             return Ok(None);
         }
         #[cfg(feature = "i218-phy-probe")]
-        if unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x15a38086 {
+        if !cfg!(feature = "i218-network")
+            && unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x15a38086
+        {
             i218::probe(c, time)?;
             return Ok(None); // Probe identity is never a network-ready session.
         }
         if c.bytes < 0x6000
-            || unsafe { pci::read(c.bus, c.device, c.function, 0) } != 0x10d38086
+            || !(unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x10d38086
+                || cfg!(feature = "i218-network")
+                    && unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x15a38086)
             || unsafe { pci::read(c.bus, c.device, c.function, 4) } & 2 == 0
             || !musha_net::valid_dma(info.net_dma_base, info.net_dma_bytes)
         {
@@ -216,10 +295,27 @@ impl Session {
         unsafe {
             pci::disable_dma(c);
         }
+        let command = unsafe { pci::read(c.bus, c.device, c.function, 4) };
+        if command == u32::MAX || command & 4 != 0 {
+            crate::diagnostics::net_failure("INIT BME DISABLE UNCONFIRMED");
+            crate::stop();
+        }
+        let init_start = time.now()?;
+        crate::diagnostics::observation(format_args!(
+            "LAN BACKEND {} PCI {:08X}",
+            if unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x15a38086 {
+                "I218"
+            } else {
+                "82574"
+            },
+            unsafe { pci::read(c.bus, c.device, c.function, 0) }
+        ));
         let mut session = Self {
             nic: Nic {
                 c,
                 dma: info.net_dma_base,
+                flash: info.nic_flash,
+                pch: unsafe { pci::read(c.bus, c.device, c.function, 0) } == 0x15a38086,
             },
             started: time.now()?,
             rx: 0,
@@ -230,11 +326,41 @@ impl Session {
             pending: None,
             polls: 0,
             stopped: false,
+            address: [0; 4],
+            address_wait: time.now()?,
+            dhcp_state: 0,
+            echo_enabled: crate::bootlog::echo_enabled(),
         };
-        if let Err(error) = session.nic.initialize(time) {
+        if let Err(error) = session.nic.initialize(time, session.echo_enabled) {
+            if error == "I218 INIT BUDGET 5S" {
+                // No DMA was enabled: reset/PHY did not reach ring admission.
+                // Avoid all MMIO after an ambiguous reset; this dedicated DMA
+                // allocation remains reserved and no future LAN session may use it.
+                I218_QUARANTINED.store(1, Ordering::Relaxed);
+                unsafe {
+                    pci::disable_dma(c);
+                }
+                let command = unsafe { pci::read(c.bus, c.device, c.function, 4) };
+                if command == u32::MAX || command & 4 != 0 {
+                    crate::diagnostics::net_failure("I218 BUDGET BME UNCONFIRMED");
+                    crate::stop();
+                }
+                session.stopped = true;
+                BDF.store(u32::MAX, Ordering::Relaxed);
+                crate::debug(b"MUSHA: I218_INIT_BUDGET DMA_DISABLED QUARANTINED BOOT_CONTINUES\n");
+            }
+            crate::diagnostics::observation(format_args!(
+                "LAN INIT FAILED {} MS {}",
+                error,
+                time.now()?.saturating_sub(init_start)
+            ));
             crate::diagnostics::net_failure(error);
             return Err(error);
         }
+        crate::diagnostics::observation(format_args!(
+            "LAN LINK UP INIT MS {} DHCP PENDING",
+            time.now()?.saturating_sub(init_start)
+        ));
         crate::diagnostics::net_stage("POLLING");
         session.started = time.now()?;
         Ok(Some(session))
@@ -263,7 +389,77 @@ impl Session {
             return Err("LINK DOWN");
         }
         unsafe {
-            musha_lwip_poll((now - self.started) as u32);
+            // lwIP core timers survive endpoint sessions: never restart their clock.
+            musha_lwip_poll(crate::bootstate::epoch_now().ok_or("CLOCK")? as u32);
+        }
+        let state = unsafe { musha_lwip_dhcp_state() };
+        if state != self.dhcp_state {
+            self.dhcp_state = state;
+            crate::debug(b"MUSHA: DHCP_STATE=");
+            crate::debug(&crate::cpu::hex(state as u64));
+            crate::debug(b"\n");
+        }
+        let mut address = [0; 4];
+        if unsafe { musha_lwip_address(address.as_mut_ptr()) } != 0 {
+            if address != self.address {
+                self.address = address;
+                crate::diagnostics::observation(format_args!(
+                    "LAN DHCP {}.{}.{}.{} LEASE MS {}",
+                    address[0],
+                    address[1],
+                    address[2],
+                    address[3],
+                    now.saturating_sub(self.started)
+                ));
+                crate::bootlog::event(
+                    musha_platform::boot_log::Level::Phases,
+                    "lan",
+                    format_args!(
+                        "DHCP {}.{}.{}.{}{}",
+                        address[0],
+                        address[1],
+                        address[2],
+                        address[3],
+                        if self.echo_enabled {
+                            " UDP echo port 12345 ready"
+                        } else {
+                            "; echo disabled"
+                        }
+                    ),
+                );
+                crate::debug(b"MUSHA: NET_READY IP=");
+                for (i, n) in address.into_iter().enumerate() {
+                    if i != 0 {
+                        crate::debug(b".");
+                    }
+                    let mut digits = [0u8; 3];
+                    let mut at = 3;
+                    let mut n = n;
+                    loop {
+                        at -= 1;
+                        digits[at] = b'0' + n % 10;
+                        n /= 10;
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                    crate::debug(&digits[at..]);
+                }
+                crate::debug(if self.echo_enabled {
+                    b" UDP=12345 DHCP\n"
+                } else {
+                    b" ECHO=disabled DHCP\n"
+                });
+            }
+        } else {
+            if self.address != [0; 4] {
+                self.address = [0; 4];
+                self.address_wait = now;
+                crate::debug(b"MUSHA: NET_DHCP_ADDRESS_LOST\n");
+            }
+            if now.saturating_sub(self.address_wait) >= 30_000 {
+                return Err("DHCP TIMEOUT");
+            }
         }
         let mut bytes = [0u8; BUFFER_BYTES];
         for _ in 0..8 {
@@ -342,14 +538,9 @@ impl Session {
         self.nic.write(0x3818, ((self.tx + 1) % TX_COUNT) as u32);
         Ok(())
     }
-    pub(crate) fn finish(&mut self, fb: musha_framebuffer::Framebuffer) {
+    pub(crate) fn finish(&mut self, _fb: musha_framebuffer::Framebuffer) {
         self.report();
         self.stop();
-        if fb.height >= 540 {
-            unsafe {
-                fb.text_grid("NET TEST OK", grid::LABEL, grid::NET, fb.color(0, 220, 240));
-            }
-        }
     }
     fn report(&self) {
         let mut c = [0u32; 5];
@@ -386,6 +577,10 @@ impl Session {
             crate::stop();
         }
         crate::diagnostics::net_stage("STOPPED DMA DISABLED");
+        // The controller is stopped before releasing CPU pbuf/netif references.
+        unsafe {
+            musha_lwip_stop();
+        }
         self.stopped = true;
         BDF.store(u32::MAX, Ordering::Relaxed);
         crate::debug(b"MUSHA: NET_QUIESCED DMA_DISABLED\n");
@@ -401,4 +596,12 @@ pub(crate) fn failed(error: &str) {
     crate::debug(b"MUSHA: NET_FAILED ");
     crate::debug(error.as_bytes());
     crate::debug(b"\n");
+}
+
+/// Test-only synchronization: pending storage/file and UDP overlap begins after DHCP.
+/// This exposes no network API to applications and does not gate normal I/O.
+#[cfg(any(feature = "live-file-probe", feature = "live-storage-probe"))]
+pub(crate) fn probe_address_ready() -> bool {
+    BDF.load(Ordering::Relaxed) == u32::MAX
+        || unsafe { musha_lwip_address([0u8; 4].as_mut_ptr()) != 0 }
 }

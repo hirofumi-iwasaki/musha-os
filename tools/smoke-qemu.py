@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Boot the staged EFI on QEMU USB storage; verify the post-exit marker."""
-import argparse, hashlib, importlib.util, json, os, pathlib, shutil, socket, subprocess, time
+import sys
+import argparse, hashlib, importlib.util, json, os, pathlib, shutil, socket, subprocess, tempfile, time
 from smoke_qemu_checks import check_hub_enumerations
 parser=argparse.ArgumentParser()
+parser.add_argument('--efi',type=pathlib.Path,help='Stage this EFI in the private output ESP; avoids shared-root build races')
 parser.add_argument('--output',type=pathlib.Path,help='Directory for local smoke evidence')
 parser.add_argument('--qemu',default='qemu-system-x86_64')
 parser.add_argument('--firmware-dir',required=True)
 parser.add_argument('--keyboard-usb-version',type=int,choices=[1,2],default=2)
-parser.add_argument('--case',choices=['normal','ud','gp','df','pf','ro','nx','guard','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','storage-timeout','fat-corrupt'],default='normal')
+parser.add_argument('--case',choices=['normal','ud','gp','df','pf','ro','nx','guard','overflow','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','control-out-timeout','control-out-stall','storage-timeout','fat-corrupt'],default='normal')
 parser.add_argument('--no-keyboard-input',action='store_true')
-parser.add_argument('--expect-t2-diagnostics',action='store_true',help='Require read-only T2-D1 evidence on the QEMU machine (no BCE device)')
+parser.add_argument('--expect-t2-diagnostics',action='store_true',help='Require current read-only T2-D1 and phase markers on QEMU (no BCE device)')
+parser.add_argument('--expect-network-disabled',action='store_true',help='Require a LAN-off build while preserving USB, storage and input checks')
 parser.add_argument('--keyboard-exit',action='store_true')
 parser.add_argument('--keyboard-wrap',action='store_true')
 parser.add_argument('--storage-fixture',type=int,choices=[512,4096])
@@ -27,24 +30,28 @@ parser.add_argument('--keyboard-second',action='store_true',help='Connect keyboa
 parser.add_argument('--devices-second',action='store_true',help='Leave the first controller empty; requires --extra-xhci')
 args=parser.parse_args()
 if args.expect_t2_diagnostics and args.case != 'normal':parser.error('T2 evidence checks require the normal case')
+if args.expect_network_disabled and args.case != 'normal':parser.error('LAN-off evidence checks require the normal case')
 if (args.keyboard_second or args.devices_second) and not args.extra_xhci:parser.error('Second-controller device placement requires --extra-xhci')
 if args.hub_disconnect and (not args.hub_depth or args.keyboard_exit or args.keyboard_wrap):parser.error('Hub disconnect requires a hub topology without key injection')
 if args.hub_depth and (args.keyboard_usb_version!=1 or args.extra_xhci or args.usb_hub or args.storage_high_speed):parser.error('Hub topology requires USB1 keyboard and no conflicting placement options')
 if args.storage_fixture and args.fat_fixture:parser.error('Choose one fixture type')
 if args.usb_image and args.fat_fixture:parser.error('Choose either a boot image or a FAT fixture; the API selects the first successful file')
 if args.case=='fat-corrupt' and not args.fat_fixture:parser.error('fat-corrupt requires --fat-fixture')
-if args.usb_image and args.case != 'normal':parser.error('--usb-image requires a normal diagnostic build')
+if args.usb_image and args.case=='fat-corrupt':parser.error('fat-corrupt uses its deliberately invalid FAT fixture')
 root=pathlib.Path(__file__).resolve().parent.parent
 out=args.output.resolve() if args.output else root/'out'/('qemu-'+args.case);out.mkdir(parents=True,exist_ok=True)
 firmware=pathlib.Path(args.firmware_dir)
 shutil.copyfile(firmware/'edk2-i386-vars.fd',out/'vars.fd')
+esp=root/'out/esp'
+if args.efi:
+ esp=out/'esp';(esp/'EFI/BOOT').mkdir(parents=True,exist_ok=True);shutil.copyfile(args.efi,esp/'EFI/BOOT/BOOTX64.EFI')
 log=out/'debug.log';log.write_text('')
-qmp_path=out/'qmp.sock'
+qmp_path=pathlib.Path(tempfile.gettempdir())/('musha-sq-'+hashlib.sha256(str(out).encode()).hexdigest()[:12]+'.sock')
 if qmp_path.exists(): qmp_path.unlink()
 cmd=[args.qemu,'-machine','q35,accel=tcg','-m','256M','-netdev','user,id=net0','-device',args.nic+',netdev=net0',
  '-drive',f'if=pflash,format=raw,readonly=on,file={firmware / "edk2-x86_64-code.fd"}',
  '-drive',f'if=pflash,format=raw,file={out / "vars.fd"}',
- '-drive',f'if=none,id=esp,format=raw,file=fat:rw:{root / "out/esp"}',
+ '-drive',f'if=none,id=esp,format=raw,file=fat:rw:{esp}',
  '-device',('qemu-xhci,id=usbhost,p3=1' if args.storage_high_speed else 'qemu-xhci,id=usbhost'),'-device',('usb-storage,drive=esp,bus=usbhost.0,port=2' if args.storage_high_speed else 'usb-storage,drive=esp,bus=usbhost.0'),'-device',f'usb-kbd,id=testkbd,bus=usbhost.0,usb_version={args.keyboard_usb_version}'+(',port=3' if args.storage_high_speed else ''),'-vga','std','-display','none',
  '-debugcon',f'file:{log}','-global','isa-debugcon.iobase=0xe9',
  '-qmp',f'unix:{qmp_path},server=on,wait=off','-no-reboot']
@@ -74,6 +81,14 @@ def sha256_file(path):
  with path.open('rb') as source:
   for chunk in iter(lambda:source.read(1024*1024),b''):digest.update(chunk)
  return digest.hexdigest()
+# v0.4.0 requires a readable boot volume. vvfat is not a FAT32 fixture;
+# use the same deterministic generator as deployment tests, never a real device.
+if not args.usb_image and not args.fat_fixture:
+ generated=out/'boot-media.img'
+ if generated.exists(): raise RuntimeError('Refusing to replace an existing fixture')
+ source_efi=args.efi.resolve() if args.efi else esp/'EFI/BOOT/BOOTX64.EFI'
+ subprocess.run([sys.executable,str(root/'tools/make-usb-image.py'),str(generated),'--efi',str(source_efi)],check=True,stdout=subprocess.DEVNULL)
+ args.usb_image=generated
 image_hash=None
 if args.usb_image:
  args.usb_image=args.usb_image.resolve()
@@ -83,7 +98,8 @@ if args.usb_image:
  cmd[index]=f'if=none,id=esp,format=raw,readonly=on,file={args.usb_image}'
 fixture=None
 fixture_hash=None
-boot_payload=b'Hello Musha-OS!\n'
+from distribution import usb_readme
+boot_payload=usb_readme((root/'VERSION').read_text().strip())
 def fnv(data):
  value=0xcbf29ce484222325
  for byte in data:value=((value^byte)*0x100000001b3)&0xffffffffffffffff
@@ -135,10 +151,11 @@ with (out/'qemu.log').open('w') as err:
    stream=sock.makefile('rwb');stream.readline()
    command('qmp_capabilities')
   deadline=time.monotonic()+45
-  marker={'fat-corrupt':'MUSHA: XHCI_FAILED FAT32 READ','storage-timeout':'MUSHA: XHCI_FAILED TRANSFER TIMEOUT','usb-descriptor-timeout':'MUSHA: XHCI_FAILED TRANSFER TIMEOUT', 'xhci-command-timeout':'MUSHA: XHCI_FAILED COMMAND TIMEOUT', 'xhci-timeout':'MUSHA: XHCI_FAILED TIMEOUT', 'normal':'MUSHA: EXIT_BOOT_SERVICES_OK STACK_OK GOP_OK CPU_TABLES_OK PAGING_OK ARENA_OK',
+  marker={'control-out-timeout':'MUSHA: XHCI_FAILED TRANSFER TIMEOUT','control-out-stall':'MUSHA: XHCI_FAILED BAD TRANSFER','fat-corrupt':'MUSHA: XHCI_FAILED FAT32 READ','storage-timeout':'MUSHA: XHCI_FAILED TRANSFER TIMEOUT','usb-descriptor-timeout':'MUSHA: XHCI_FAILED TRANSFER TIMEOUT', 'xhci-command-timeout':'MUSHA: XHCI_FAILED COMMAND TIMEOUT', 'xhci-timeout':'MUSHA: XHCI_FAILED TIMEOUT', 'normal':'MUSHA: EXIT_BOOT_SERVICES_OK STACK_OK GOP_OK CPU_TABLES_OK PAGING_OK ARENA_OK',
    'ud':'MUSHA: EXCEPTION VECTOR=0000000000000006 ERROR=0000000000000000',
    'df':'MUSHA: EXCEPTION VECTOR=0000000000000008 ERROR=0000000000000000',
    'guard':'MUSHA: EXCEPTION VECTOR=000000000000000E ERROR=0000000000000002',
+   'overflow':'MUSHA: EXCEPTION VECTOR=000000000000000E ERROR=0000000000000000',
    'pf':'MUSHA: EXCEPTION VECTOR=000000000000000E ERROR=0000000000000002',
    'ro':'MUSHA: EXCEPTION VECTOR=000000000000000E ERROR=0000000000000003',
    'nx':'MUSHA: EXCEPTION VECTOR=000000000000000E ERROR=0000000000000011',
@@ -150,7 +167,9 @@ with (out/'qemu.log').open('w') as err:
     command('device_del',{'id':'testkbd'})
     injected=True
    if args.hub_disconnect and marker in text:
-    for expected in ['MUSHA: XHCI_FAILED KEYBOARD DISCONNECTED','MUSHA: XHCI_QUIESCED DMA_DISABLED','MUSHA: NET_QUIESCED DMA_DISABLED']:
+    required_cleanup=['MUSHA: XHCI_FAILED KEYBOARD DISCONNECTED','MUSHA: XHCI_QUIESCED DMA_DISABLED']
+    if not args.expect_network_disabled: required_cleanup+=['MUSHA: NET_QUIESCED DMA_DISABLED']
+    for expected in required_cleanup:
      if expected not in text:raise RuntimeError('Hub disconnect check failed: '+text)
     break
    if args.case=='normal' and not args.hub_disconnect and not args.no_keyboard_input and not injected and 'MUSHA: HID_READY\n' in text:
@@ -171,9 +190,11 @@ with (out/'qemu.log').open('w') as err:
     escape_sent=True
    if marker in text and text.endswith('\n'):
     if args.case=='normal':
-     if args.control_ring_probe and ('MUSHA: EP0_SHORT_OK BYTES=18 STATUS_COMPLETE' not in text or 'MUSHA: EP0_RING_WRAP_OK' not in text):raise RuntimeError('EP0 ring/short probe missing: '+text)
+     if args.control_ring_probe and ('MUSHA: EP0_SHORT_OK BYTES=18 STATUS_COMPLETE' not in text or 'MUSHA: EP0_RING_WRAP_OK' not in text or 'MUSHA: EP0_OUT_DATA_STATUS_OK' not in text):raise RuntimeError('EP0 ring/short probe missing: '+text)
      if args.expect_t2_diagnostics:
-      for expected in ['MUSHA: T2-D1 READ ONLY / NO MMIO / NO DMA', 'MUSHA: T2 SMBIOS OK', 'MUSHA: T2 BCE COUNT 0 OMIT 0', 'MUSHA: T2_DIAGNOSTICS_COMPLETE']:
+      for expected in ['MUSHA: T2-D1 READ ONLY / NO MMIO / NO DMA', 'MUSHA: T2 SMBIOS OK', 'MUSHA: T2 BCE COUNT 0 OMIT 0',
+                       'MUSHA: T2 PHASE EARLY CAPTURED', 'MUSHA: T2 PHASE PRE EBS CAPTURED', 'MUSHA: T2 PHASE POST EBS CAPTURED',
+                       'MUSHA: T2 BAR RANGES UNVALIDATED / DRIVER NOT STARTED', 'MUSHA: T2_DIAGNOSTICS_COMPLETE']:
        if expected+'\n' not in text:raise RuntimeError('T2 diagnostic missing: '+expected+'\n'+text)
      if args.keyboard_wrap and 'MUSHA: HID_RING_WRAP_OK' not in text:raise RuntimeError('HID ring wrap missing: '+text)
      if args.keyboard_exit and 'MUSHA: APP_KEY_DOWN=0000000000000029' not in text:raise RuntimeError('App Escape exit missing: '+text)
@@ -207,43 +228,66 @@ with (out/'qemu.log').open('w') as err:
      if 'CLASS=00000000000C0330' not in text or ('ID=00000000'+('10D3' if args.nic=='e1000e' else '100E')+'8086 CLASS=0000000000020000') not in text:
       raise RuntimeError('Expected xHCI and Intel 82574 missing: '+text)
      if 'MUSHA: PCI_ENUMERATION_OK' not in text:raise RuntimeError('PCI enumeration incomplete')
-    if args.case not in ['normal','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','storage-timeout','fat-corrupt']:
+    if args.case not in ['normal','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','control-out-timeout','control-out-stall','storage-timeout','fat-corrupt']:
+     if 'Musha-OS halted' not in text or text.rfind('MUSHA: RING_END') < text.rfind('Musha-OS halted'):
+      time.sleep(.02);continue
+     names={'ud':('#UD',6),'df':('#DF',8),'gp':('#GP',13),'pf':('#PF',14),'ro':('#PF',14),'nx':('#PF',14),'guard':('#PF',14),'overflow':('#PF',14)}
+     name,vector=names[args.case]
+     expected=f'ERROR: cpu: exception {name} (vector {vector}) error '
+     assert expected in text, 'Sequential exception record missing'
+     if args.case=='ud': assert expected+'n/a' in text, 'No-error-code vector was displayed as numeric zero'
+     else: assert expected+'0x' in text, 'Hardware error code missing'
      import re
      match=re.search(r'RIP=([0-9A-F]{16}) CR2=([0-9A-F]{16})',text)
      if not match or (args.case!='nx' and int(match.group(1),16)==0):raise RuntimeError('Invalid exception frame: '+text)
      if args.case=='pf' and int(match.group(2),16)!=0:raise RuntimeError('Unexpected CR2')
-     if args.case in ['ro','nx','guard'] and int(match.group(2),16)==0:raise RuntimeError('Missing fault address')
-    if args.case in ['xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','storage-timeout','fat-corrupt'] and 'MUSHA: EXIT_BOOT_SERVICES_OK STACK_OK GOP_OK CPU_TABLES_OK PAGING_OK ARENA_OK' not in text:
+     if args.case in ['ro','nx','guard','overflow'] and int(match.group(2),16)==0:raise RuntimeError('Missing fault address')
+     if args.case!='nx' and not re.search(r'ERROR: cpu: rip image\+0x[0-9a-f]+ rsp 0x[0-9a-f]+ ',text):raise RuntimeError('Stack context line missing: '+text)
+     if args.case=='overflow':
+      # An overflow must stay a #PF on its IST stack: CR2 and RSP are in the
+      # guard page, so the reported use exceeds the mapped stack. The probe only
+      # reads, so less than one 16 KiB frame below RSP stays unwritten.
+      used=re.search(r'stack used (\d+) of (\d+) bytes, never touched (\d+)',text)
+      if not used or int(used.group(1))<int(used.group(2)) or int(used.group(3))>=32768:raise RuntimeError('Overflow stack report: '+text)
+      if '#DF' in text:raise RuntimeError('Overflow escalated to #DF')
+      if 'cpu: stack image addresses image+0x' not in text:raise RuntimeError('Backtrace candidates missing: '+text)
+    if args.case in ['xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','control-out-timeout','control-out-stall','storage-timeout','fat-corrupt'] and ('Musha-OS halted' not in text or text.rfind('MUSHA: RING_END') < text.rfind('Musha-OS halted')):
      time.sleep(0.1);continue
-    if args.case in ['xhci-command-timeout','usb-descriptor-timeout','storage-timeout','fat-corrupt'] and 'MUSHA: XHCI_QUIESCED DMA_DISABLED' not in text:raise RuntimeError('DMA cleanup missing: '+text)
+    if args.case in ['xhci-command-timeout','usb-descriptor-timeout','control-out-timeout','control-out-stall','storage-timeout','fat-corrupt'] and 'MUSHA: XHCI_QUIESCED DMA_DISABLED' not in text:raise RuntimeError('DMA cleanup missing: '+text)
     if args.case=='storage-timeout' and 'MUSHA: STORAGE_CAPACITY BLOCKS=' not in text:raise RuntimeError('Read timeout was not reached')
-    if args.case in ['normal','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','storage-timeout','fat-corrupt']:
-     required=['MUSHA: DIAG STATE SESSION COMPLETE','MUSHA: DIAG XHCI PCI 1B36:000D']
+    if args.case in ['normal','xhci-timeout','xhci-command-timeout','usb-descriptor-timeout','control-out-timeout','control-out-stall','storage-timeout','fat-corrupt']:
+     # v0.4.0 uses one chronological console, not retained panel rows.
+     import re
+     events = '\n'.join(re.sub(r'^MUSHA: LOG (?:\[[^]]+\] )?', '', line) for line in text.splitlines() if line.startswith('MUSHA: LOG '))
+     required=['device: state session complete', '1b36:000d'] if args.case=='normal' else ['1b36:000d', 'ERROR: storage: no readable boot media found', 'Musha-OS halted']
      if args.case=='normal':
-      required+=['MUSHA: DIAG USB STEP STOPPED DMA DISABLED','MUSHA: DIAG USB C','0627:0001',
-       'MUSHA: DIAG LAN PCI 8086:'+('10D3' if args.nic=='e1000e' else '100E'),
-       'MUSHA: DIAG NET STEP '+('STOPPED DMA DISABLED' if args.nic=='e1000e' else 'DRIVER UNSUPPORTED / ABSENT')]
-      required+=['MUSHA: DIAG XHCI0 1B36:000D', 'INPUT DONE', 'BOOT KEYBOARD MATCH / CHECK INPUT']
-      if not args.keyboard_second or args.devices_second:required+=['46F4:0001', 'BOT STORAGE MATCH / CHECK READ']
-      if not args.extra_xhci:required+=[f'MUSHA: DIAG THIS CONTROLLER BOOT KBD 1 BOT STORAGE {2 if args.fat_fixture or args.storage_fixture else 1}']
+      if args.expect_network_disabled:
+       if any(marker in text for marker in ('MUSHA: NET_', 'lan: stage RESOURCE / INITIALIZE', 'lan: stage POLLING', 'lan: link ready')):
+        raise RuntimeError('LAN driver ran in a LAN-off image: '+text)
+      required+=['usb: stage stopped dma disabled', 'usb: root=', '0627:0001',
+       '8086:'+('10d3' if args.nic=='e1000e' else '100e'),
+       ('lan: disabled by build feature' if args.expect_network_disabled else 'lan: stage '+('stopped dma disabled' if args.nic=='e1000e' else 'driver unsupported / absent')),
+       'usb: kind boot keyboard match / check input', 'input=true']
+      if not args.keyboard_second or args.devices_second: required+=['46f4:0001', 'usb: kind bot storage match / check read']
+      if not args.extra_xhci: required+=['storage='+str(2 if args.fat_fixture or args.storage_fixture else 1)]
       if args.extra_xhci:
-       required+=['MUSHA: DIAG XHCI1 1B36:000D', 'SCANNED', 'MUSHA: XHCI_SCAN_COMPLETE', 'SEQUENTIAL SCAN / DETAILS CURRENT CONTROLLER']
-       if text.count('MUSHA: XHCI_SCAN BDF=') != 2:raise RuntimeError('Both controllers must be scanned exactly once')
-       if text.count('MUSHA: RUNTIME_POLL_READY') != 1:raise RuntimeError('Ready must be emitted exactly once')
-       if args.keyboard_second or args.devices_second:
-        required+=['MUSHA: XHCI_INPUT BDF=0000000000000020', 'XHCI1 1B36:000D BDF 0020 INPUT DONE']
-       else:required+=['MUSHA: XHCI_INPUT BDF=0000000000000018']
-      if args.usb_hub or args.hub_depth:required+=['MUSHA: USB2_HUB_READY']
+       if text.count('MUSHA: XHCI_SCAN BDF=') != 2: raise RuntimeError('Both controllers must be scanned exactly once')
+       if text.count('MUSHA: RUNTIME_POLL_READY') != 1: raise RuntimeError('Ready must be emitted exactly once')
+       required+=['bdf=0x0020', 'scanned']
+       expected_input='0000000000000020' if args.keyboard_second or args.devices_second else '0000000000000018'
+       if 'MUSHA: XHCI_INPUT BDF='+expected_input not in text: raise RuntimeError('Wrong input controller')
+      if args.usb_hub or args.hub_depth:
+       if 'MUSHA: USB2_HUB_READY' not in text: raise RuntimeError('Hub readiness missing')
       if args.hub_depth:
        check_hub_enumerations(text, args.hub_depth)
-       required+=['MUSHA: HUB_CHILD_RESET_OK']
-      if args.usb_image:required+=['MUSHA: DIAG FILE DIAGNOSE.TXT BYTES 00000010','MUSHA: DIAG FILE HASH 9A42A948C590F507']
+       if 'MUSHA: HUB_CHILD_RESET_OK' not in text: raise RuntimeError('Hub child reset missing')
+      if args.usb_image: required += [f'device: file readme.txt bytes {len(boot_payload):08x}',f'device: file hash {fnv(boot_payload):016x}']
      else:
-      required+=['MUSHA: DIAG FAIL AT USB STEP','MUSHA: DIAG USB ERROR']
-      stages={'xhci-timeout':'HALT','xhci-command-timeout':'RINGS / COMMANDS','usb-descriptor-timeout':'DEVICE DESCRIPTOR','storage-timeout':'STORAGE SECTOR READ','fat-corrupt':'FAT32 FILE READ'}
-      required+=['MUSHA: DIAG FAIL AT USB STEP '+stages[args.case]]
+      required+=['usb: failure']
+      stages={'control-out-timeout':'configuration','control-out-stall':'configuration','xhci-timeout':'halt','xhci-command-timeout':'rings / commands','usb-descriptor-timeout':'device descriptor','storage-timeout':'storage sector read','fat-corrupt':'fat32 file read'}
+      required+=['usb: stage '+stages[args.case]]
      for expected in required:
-      if expected not in text:raise RuntimeError('Hardware diagnostic missing: '+expected+'\n'+text)
+      if expected.casefold() not in events.casefold(): raise RuntimeError('Sequential diagnostic missing: '+expected+'\n'+events)
 
     break
    if proc.poll() is not None:raise RuntimeError((out/'qemu.log').read_text())

@@ -1,6 +1,6 @@
 // Copyright 2026 Hirofumi Iwasaki
 // SPDX-License-Identifier: Apache-2.0
-//! One-shot external ELF execution, plus opt-in C1/C2/C3 probes.
+//! External ELF execution under a saved continuation, plus C1/C2/C3 probes.
 //! No scheduler, IRQ return, general user copies, or public application entry.
 use core::arch::{asm, naked_asm, x86_64::__cpuid};
 use musha_memory::PAGE;
@@ -9,7 +9,9 @@ use musha_memory::PAGE;
 mod abi;
 #[cfg(elf_app)]
 mod elf;
-#[cfg(feature = "ring3-lifecycle-probe")]
+#[cfg(elf_app)]
+pub(crate) mod io;
+#[cfg(any(feature = "ring3-lifecycle-probe", external_app))]
 pub mod lifecycle;
 #[cfg(c1_probe)]
 const CODE: usize = abi::IMAGE_BASE as usize;
@@ -52,13 +54,13 @@ fn failed(reason: &[u8]) -> ! {
     crate::debug(b"\n");
     #[cfg(external_app)]
     crate::appconsole::rejected(reason);
-    #[cfg(feature = "ring3-lifecycle-probe")]
+    #[cfg(any(feature = "ring3-lifecycle-probe", external_app))]
     lifecycle::reject(reason);
-    #[cfg(not(feature = "ring3-lifecycle-probe"))]
+    #[cfg(not(any(feature = "ring3-lifecycle-probe", external_app)))]
     crate::stop()
 }
 pub fn run(arena: &mut [u8], _info: &crate::BootInfo) -> ! {
-    // This consumes the arena permanently. The normal application is never run.
+    // Only lifecycle recovery may restore mappings and authorize arena reuse.
     let pa = arena.as_mut_ptr() as usize;
     if arena.len() < 20 * PAGE || pa % PAGE != 0 {
         failed(b"ARENA");
@@ -235,7 +237,14 @@ extern "win64" fn dispatch(frame: &mut Frame) {
                     #[cfg(elf_app)]
                     crate::debug(b"MUSHA: RING3_ELF_RUNNING\n");
                 }
-                (0, abi::FEATURE_BASE)
+                #[cfg(elf_app)]
+                {
+                    (0, elf::features())
+                }
+                #[cfg(c1_probe)]
+                {
+                    (0, abi::FEATURE_BASE)
+                }
             }
             #[cfg(elf_app)]
             abi::SYS_LOG => elf::log(frame.rdi, frame.rsi),
@@ -271,6 +280,24 @@ extern "win64" fn dispatch(frame: &mut Frame) {
                     }
                 }
             }
+            #[cfg(elf_app)]
+            abi::SYS_TIME | abi::SYS_WAIT | abi::SYS_INPUT => {
+                if frame.rdx != 0 || frame.r10 != 0 || frame.r8 != 0 || frame.r9 != 0 {
+                    (abi::ERR_INVALID, 0)
+                } else if frame.rax == abi::SYS_TIME {
+                    if !elf::permitted(abi::PERMISSION_TIME) {
+                        (abi::ERR_DENIED, 0)
+                    } else if frame.rdi != 0 || frame.rsi != 0 {
+                        (abi::ERR_INVALID, 0)
+                    } else {
+                        io::time()
+                    }
+                } else if frame.rax == abi::SYS_WAIT {
+                    io::wait(frame.rdi, frame.rsi)
+                } else {
+                    elf::input(frame.rdi, frame.rsi)
+                }
+            }
             abi::SYS_EXIT => {
                 #[cfg(elf_app)]
                 {
@@ -280,15 +307,12 @@ extern "win64" fn dispatch(frame: &mut Frame) {
                 }
                 #[cfg(external_app)]
                 {
-                    crate::appconsole::message(format_args!(
-                        "\nAUTORUN.ELF exited: status {}\n",
-                        frame.rdi as i32
-                    ));
+                    crate::external::exited(frame.rdi as i32);
                     crate::bootstate::update(|r, _| r.finish(true));
                     crate::debug(b"MUSHA: EXTERNAL_APP_EXIT\n");
-                    crate::stop();
+                    lifecycle::exit(frame.rdi);
                 }
-                #[cfg(feature = "ring3-lifecycle-probe")]
+                #[cfg(any(feature = "ring3-lifecycle-probe", external_app))]
                 lifecycle::exit(frame.rdi);
                 #[cfg(not(any(feature = "ring3-lifecycle-probe", external_app)))]
                 {
@@ -308,6 +332,14 @@ extern "win64" fn dispatch(frame: &mut Frame) {
 
 /// CPU faults originating at CPL3 must land on the dedicated TSS.RSP0 stack.
 pub fn verify_fault_stack(frame: usize, cs: u64, vector: u64) {
+    // #PF is delivered on its own IST stack (see cpu::initialize).
+    if cs & 3 == 3 && vector == 14 {
+        if !crate::cpu::on_page_fault_stack(frame) {
+            failed(b"FAULT_STACK");
+        }
+        crate::debug(b"MUSHA: RING3_FAULT_IST_STACK_OK\n");
+        return;
+    }
     if cs & 3 == 3 && !matches!(vector, 1 | 2 | 8 | 18) {
         unsafe {
             if frame < KERNEL_TOP - 16 * PAGE

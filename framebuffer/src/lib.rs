@@ -3,6 +3,23 @@
 #![no_std]
 
 pub mod metrics;
+use core::sync::atomic::{AtomicBool, Ordering};
+static OUTPUT_ENABLED: AtomicBool = AtomicBool::new(true);
+/// BSP startup policy. Dimensions and address validation are never changed.
+pub fn set_output_enabled(enabled: bool) {
+    OUTPUT_ENABLED.store(enabled, Ordering::Relaxed);
+}
+pub struct OutputGuard(bool);
+impl OutputGuard {
+    pub fn allow() -> Self {
+        Self(OUTPUT_ENABLED.swap(true, Ordering::Relaxed))
+    }
+}
+impl Drop for OutputGuard {
+    fn drop(&mut self) {
+        OUTPUT_ENABLED.store(self.0, Ordering::Relaxed);
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -34,6 +51,13 @@ impl Framebuffer {
         }
         y.checked_mul(self.stride)?.checked_add(x)?.checked_mul(4)
     }
+    /// Complete a drawing batch before handing off the framebuffer or halting.
+    /// Volatile pixels preserve values but do not drain x86 WC store buffers.
+    /// This is not display scanout/vsync synchronization. Call once per batch,
+    /// never once per pixel. It does not touch the framebuffer address.
+    pub fn flush_writes(&self) {
+        flush_writes();
+    }
     pub fn color(&self, r: u8, g: u8, b: u8) -> u32 {
         if self.format == 0 {
             u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
@@ -45,6 +69,9 @@ impl Framebuffer {
     /// base must refer to writable, identity-mapped GOP memory of bytes length.
     /// The caller exclusively controls drawing and keeps the mapping alive.
     pub unsafe fn pixel(&self, x: usize, y: usize, color: u32) {
+        if !OUTPUT_ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(offset) = self.offset(x, y) {
             // SAFETY: caller guarantees a mapped framebuffer; checked offset
             // and 4-byte alignment keep this volatile store inside its bounds.
@@ -123,6 +150,13 @@ impl Framebuffer {
                 }
             }
         }
+    }
+}
+/// Complete an OS drawing batch without exposing framebuffer memory.
+pub fn flush_writes() {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!("sfence", options(nostack, preserves_flags));
     }
 }
 // Original minimal 5x7 bitmap glyphs for this boot milestone, not a third-party font.
@@ -323,5 +357,6 @@ mod tests {
     }
 }
 
-pub mod console;
 pub mod mode;
+
+pub mod boot_console;

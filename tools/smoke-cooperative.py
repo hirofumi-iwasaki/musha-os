@@ -3,10 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Verify concurrent keyboard, cached file reads and actual NIC traffic."""
 import argparse, pathlib, socket, struct, subprocess, time, shutil, json, hashlib
+import importlib.util
+from echo_fixture import boot as configure_echo_boot
+_spec=importlib.util.spec_from_file_location("dhcp_fixture",pathlib.Path(__file__).with_name("dhcp-fixture.py"))
+dhcp_fixture=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(dhcp_fixture)
 from distribution import usb_readme
 parser=argparse.ArgumentParser()
 parser.add_argument('--qemu',default='qemu-system-x86_64')
 parser.add_argument('--firmware-dir',required=True)
+parser.add_argument('--dhcp-address',default='10.0.2.15',help='Fixture DHCP lease, also used as the verified peer destination')
 parser.add_argument('--case',choices=['traffic','input-idle','no-keyboard','keyboard-disconnect','link-down','tx-timeout','app-error'],default='traffic')
 parser.add_argument('--usb-image',type=pathlib.Path)
 parser.add_argument('--exfat-boot-image',type=pathlib.Path,help='Boot EFI from this FAT SATA disk; --usb-image is exFAT data')
@@ -74,12 +79,14 @@ if a.exfat_boot_image:
  if not a.exfat_boot_image.is_file():parser.error('Boot image must be a regular file')
  boot_hash=hashlib.sha256(a.exfat_boot_image.read_bytes()).hexdigest()
  cmd.extend(['-drive',f'if=ide,format=raw,snapshot=on,file={a.exfat_boot_image}','-boot','order=c'])
+# Network fixtures explicitly opt in; published/default images remain echo-off.
+configure_echo_boot(cmd, out, image=a.exfat_boot_image or a.usb_image, efi=root/'out/esp/EFI/BOOT/BOOTX64.EFI')
 def checksum(b):
  if len(b)%2:b+=b'\0'
  n=sum(struct.unpack('!'+str(len(b)//2)+'H',b))
  while n>>16:n=(n&65535)+(n>>16)
  return (~n)&65535
-host=bytes.fromhex('02aabbccddee');hip=socket.inet_aton('10.0.2.2');gip=socket.inet_aton('10.0.2.15')
+host=bytes.fromhex('02aabbccddee');hip=socket.inet_aton('10.0.2.2');gip=socket.inet_aton(a.dhcp_address)
 with (out/'qemu.log').open('w') as err:
  proc=subprocess.Popen(cmd,stdout=err,stderr=err);peer=None;qs=None
  try:
@@ -89,9 +96,12 @@ with (out/'qemu.log').open('w') as err:
    except OSError:time.sleep(.05)
   if peer is None:raise RuntimeError('network socket unavailable')
   peer.settimeout(2)
-  while 'NET_READY' not in log.read_text():
-   if time.monotonic()>deadline or proc.poll() is not None:raise RuntimeError(log.read_text())
-   time.sleep(.05)
+  # The TX-timeout feature withholds the first descriptor doorbell, including
+  # DHCP DISCOVER. Its failure is deliberately before a lease, never a fake lease.
+  dhcp_server=None
+  if a.case!='tx-timeout':
+   dhcp_server=dhcp_fixture.acquire(peer,log,proc,deadline,a.dhcp_address)
+   (out/"dhcp-lease.json").write_text(json.dumps({"address":a.dhcp_address,"exchanges":dhcp_server.events,"ready_requires_supplied_lease":True},indent=2)+"\n")
   qs=socket.socket(socket.AF_UNIX);qs.connect(str(qmp));stream=qs.makefile('rwb');stream.readline()
   def control(name,args=None):
    stream.write((json.dumps({'execute':name,'arguments':args or {}})+'\n').encode());stream.flush()
@@ -169,6 +179,9 @@ with (out/'qemu.log').open('w') as err:
   if a.case in ['link-down','tx-timeout']:
    if a.case=='link-down':control('set_link',{'name':'net0','up':False})
    reason='LINK DOWN' if a.case=='link-down' else 'TX TIMEOUT'
+   if a.case=='tx-timeout':
+    text=log.read_text()
+    assert 'NET_DHCP_STARTED NO_ADDRESS' in text and 'NET_READY IP=' not in text
    wait_marker('NET_FAILED '+reason);wait_marker('NET_QUIESCED DMA_DISABLED')
    if image_hash:wait_marker('APP_FILE_RECHECK_OK')
    control('send-key',{'keys':[{'type':'qcode','data':'a'}],'hold-time':50})
@@ -181,8 +194,8 @@ with (out/'qemu.log').open('w') as err:
     assert hash_image()==image_hash and 'APP_FILE_OK' in text
     assert text.index('NET_QUIESCED')<text.index('APP_FILE_RECHECK_OK')
    control('quit');proc.wait(timeout=5)
-   assert 'MUSHA: DIAG FAIL AT NET STEP POLLING' in text
-   assert 'MUSHA: DIAG NET ERROR '+reason in text
+   assert 'lan: stage polling' in text.lower()
+   assert 'lan: '+reason.lower() in text.lower()
    print('PASS:',a.case,'isolated; input/file progress and both DMA stop')
    raise SystemExit(0)
   def send(frame):
@@ -198,9 +211,10 @@ with (out/'qemu.log').open('w') as err:
    end=time.monotonic()+timeout
    while time.monotonic()<end:
     peer.settimeout(max(.01,end-time.monotonic()))
-    size=struct.unpack('!I',exact(4))[0]
-    if not 14<=size<=65536:raise RuntimeError('invalid QEMU frame length')
-    frame=exact(size)
+    frame=dhcp_server.stream.receive()
+    renewal=dhcp_server.handle(frame)
+    if renewal:
+     send(renewal);continue
     if match(frame):return frame
    raise TimeoutError('expected frame missing')
   arp=struct.pack('!HHBBH',1,0x800,6,4,1)+host+hip+bytes(6)+gip
@@ -309,24 +323,20 @@ with (out/'qemu.log').open('w') as err:
     assert text.rindex('LIVE_STORAGE_WAIT') < text.index('APP_KEY_DOWN=0000000000000029') < text.index('STORAGE_RELEASED') < text.rindex('XHCI_QUIESCED')
     print('PASS: live READ(10) data hash, key/UDP progress while pending, Esc during DATA, slot release and DMA stop')
   if a.live_file:
-   expected=b'Hello Musha-OS!\n';h=0xcbf29ce484222325
+   expected=usb_readme((root/'VERSION').read_text().strip());h=0xcbf29ce484222325
    for byte in expected:h=((h^byte)*0x100000001b3)&0xffffffffffffffff
    assert f'LIVE_FILE_API_OK BYTES={len(expected):016X} HASH={h:016X}' in text
    begin=text.index('LIVE_FILE_REQUEST');done=text.index('LIVE_FILE_API_OK')
-   payloads=[('DIAGNOSE.TXT',expected)]
+   payloads=[('README.TXT',expected)]
    if a.exfat_boot_image:
     payloads += [('FRAGMENT.BIN',bytes(range(256))*5+b'end'),('Long name for exFAT test.txt',b'Long file name\n'),('EMPTY.TXT',b''),('ZEROTAIL.BIN',b'valid'+b'\0'*695)]
-   else:
-    # make-usb-image.py includes the versioned README as the second root file.
-    # Keep exact name/content/count/request checks; do not ignore extra entries.
-    payloads.append(('README.TXT',usb_readme((root/'VERSION').read_text().strip())))
    requests=0
    for index,(name,payload) in enumerate(payloads):
     digest=0xcbf29ce484222325
     for byte in payload:digest=((digest^byte)*0x100000001b3)&0xffffffffffffffff
     assert f'LIVE_FILE_ENTRY_OK INDEX={index:016X} BYTES={len(payload):016X} HASH={digest:016X}' in text
     assert 'LIVE_FILE_NAME '+''.join(f'{ord(c):016X}' for c in name) in text
-    chunk=7 if index==0 else 512
+    chunk=384 if index==0 else 512
     requests+=(len(payload)+chunk-1)//chunk
    assert text.count('LIVE_FILE_ENTRY_OK')==len(payloads)
    assert text[begin:done].count('LIVE_FILE_REQUEST') == requests + int(a.file_close), 'missing split requests'

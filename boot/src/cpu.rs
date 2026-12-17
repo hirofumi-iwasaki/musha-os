@@ -7,7 +7,6 @@ use core::{
     arch::{asm, naked_asm},
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
-use musha_framebuffer::metrics as grid;
 
 #[derive(Clone, Copy)]
 #[repr(C, packed)]
@@ -75,6 +74,15 @@ struct FaultFrame {
     ss: u64,
 }
 
+// Stubs push one synthetic zero only for vectors without hardware error codes.
+// Keep the C frame offsets aligned with common's naked assembly argument.
+const _: () = {
+    assert!(core::mem::offset_of!(FaultFrame, vector) == 0);
+    assert!(core::mem::offset_of!(FaultFrame, error) == 8);
+    assert!(core::mem::offset_of!(FaultFrame, rip) == 16);
+    assert!(core::mem::offset_of!(FaultFrame, cs) == 24);
+};
+
 // SAFETY: called once on BSP with interrupts disabled and permanent LoaderData
 // mappings. TABLES is never moved/reclaimed. No references to static mut escape.
 pub unsafe fn initialize(info: *const BootInfo) {
@@ -87,6 +95,9 @@ pub unsafe fn initialize(info: *const BootInfo) {
             (4, boot.stack_base + boot.stack_bytes),
             (36, boot.emergency_base + 16384),
             (44, boot.emergency_base + 32768),
+            // IST3: #PF, so a runtime stack overflow is reported as #PF with
+            // CR2 instead of escalating to #DF while delivering on that stack.
+            (52, boot.emergency_base + 49152),
         ] {
             core::ptr::copy_nonoverlapping(
                 (value as u64).to_le_bytes().as_ptr(),
@@ -117,6 +128,8 @@ pub unsafe fn initialize(info: *const BootInfo) {
                 1
             } else if vector == 2 || matches!(vector, 1 | 18) {
                 2
+            } else if vector == 14 {
+                3
             } else {
                 0
             };
@@ -140,6 +153,9 @@ pub unsafe fn initialize(info: *const BootInfo) {
         asm!("sgdt [{}]","sidt [{}]",in(reg) &mut actual_gdt,in(reg) &mut actual_idt,options(nostack,preserves_flags));
         let cs: u16;
         let tr: u16;
+        let fs: u16;
+        let gs: u16;
+        asm!("mov {0:x}, fs", "mov {1:x}, gs", out(reg) fs, out(reg) gs, options(nomem,nostack,preserves_flags));
         asm!("mov {0:x}, cs","str {1:x}",out(reg) cs,out(reg) tr,options(nomem,nostack,preserves_flags));
         if actual_gdt.base != gdtr.base
             || actual_gdt.limit != gdtr.limit
@@ -147,8 +163,21 @@ pub unsafe fn initialize(info: *const BootInfo) {
             || actual_idt.limit != 4095
             || cs != 8
             || tr != 24
+            || fs != 16
+            || gs != 16
         {
             stop();
+        }
+        #[cfg(feature = "segment-takeover-probe")]
+        crate::debug(b"MUSHA: SEGMENT_TAKEOVER_PROBE OLD_FS_GS=18 NEW=10 OK\n");
+        #[cfg(all(feature = "segment-takeover-probe", feature = "i218-phy-probe"))]
+        {
+            let mut time = crate::acpi::Time::new(boot.timer).unwrap();
+            assert!(time.delay_us(0).is_err());
+            let before = time.now().unwrap();
+            time.delay_us(50_000).unwrap();
+            assert!(time.now().unwrap().saturating_sub(before) >= 50);
+            crate::debug(b"MUSHA: I218_LONG_DELAY_50000US_OK ZERO_REJECTED\n");
         }
     }
 }
@@ -165,9 +194,24 @@ unsafe extern "win64" fn load_gdt(_gdtr: *const Descriptor) {
         "mov ds, ax",
         "mov es, ax",
         "mov ss, ax",
+        // Model firmware's cached data selector0x18 before this slot becomes TSS.
+        // Restore the descriptor before LTR; this fixture never enables DMA.
+        ".if {inject}",
+        "mov r10, [rcx+2]", "mov r11, [r10+24]",
+        "mov rax, 0x00cf92000000ffff", "mov [r10+24], rax",
+        "mov ax, 24", "mov fs, ax", "mov gs, ax",
+        "mov [r10+24], r11",
+        "mov ax, fs", "cmp ax, 24", "jne 3f",
+        "mov ax, gs", "cmp ax, 24", "je 4f",
+        "3:", "ud2", "4:",
+        ".endif",
+        // Own every data selector when replacing the firmware GDT. Cached
+        // firmware FS/GS selectors may now name a TSS or lie outside our table.
+        "mov ax, 16", "mov fs, ax", "mov gs, ax",
         "mov ax, 24",
         "ltr ax",
-        "ret"
+        "ret",
+        inject = const cfg!(feature = "segment-takeover-probe") as u8
     );
 }
 macro_rules! stub {
@@ -225,7 +269,109 @@ const STUBS: [extern "win64" fn() -> !; 32] = [
 extern "win64" fn common() -> ! {
     naked_asm!("cli","cld","mov rcx, rsp","and rsp, -16","sub rsp, 32",
         ".if {recover}","fninit","mov dword ptr [rsp],0x1f80","ldmxcsr [rsp]",".endif",
-        "call {handler}","ud2",handler=sym fatal,recover=const cfg!(feature="ring3-lifecycle-probe") as usize);
+        "call {handler}","ud2",handler=sym fatal,recover=const cfg!(any(feature="ring3-lifecycle-probe", external_app)) as usize);
+}
+/// Bytes at the bottom of the runtime stack never written since entry (the
+/// low-water mark). Reads only mapped stack pages.
+fn untouched(info: &BootInfo) -> usize {
+    let base = info.stack_base + 4096;
+    let top = info.stack_base + info.stack_bytes;
+    let mut n = 0usize;
+    while base + n + 8 <= top
+        && unsafe { ((base + n) as *const u64).read_volatile() } == crate::STACK_FILL
+    {
+        n += 8;
+    }
+    n
+}
+/// Runtime stack low-water mark for diagnostics: (never written, mapped bytes).
+pub(crate) fn stack_headroom() -> Option<(usize, usize)> {
+    let info = INFO.load(Ordering::Acquire);
+    if info.is_null() {
+        return None;
+    }
+    let info = unsafe { &*info };
+    Some((untouched(info), info.stack_bytes - 4096))
+}
+/// True when a ring-3 #PF frame lies on the dedicated #PF IST stack.
+pub(crate) fn on_page_fault_stack(frame: usize) -> bool {
+    let info = INFO.load(Ordering::Acquire);
+    if info.is_null() {
+        return false;
+    }
+    let low = unsafe { (*info).emergency_base } + 32768;
+    frame >= low && frame.checked_add(56).is_some_and(|end| end <= low + 16384)
+}
+/// Kernel-mode fatal context: interrupted RSP, runtime stack use and low-water
+/// mark, image-relative RIP, and up to eight image addresses found on the
+/// stack (return-address candidates). Only mapped stack pages are read; values
+/// outside the image are never printed, so no data or key material appears.
+unsafe fn stack_report(info: &BootInfo, rip: u64, rsp: u64) {
+    let base = info.stack_base + 4096; // first page is the unmapped guard
+    let top = info.stack_base + info.stack_bytes;
+    let image = info.image_base as u64..(info.image_base + info.image_bytes) as u64;
+    let rsp = rsp as usize;
+    let untouched = untouched(info);
+    let offset = |v: u64| v.wrapping_sub(info.image_base as u64);
+    if (info.stack_base..top).contains(&rsp) {
+        crate::bootlog::event(
+            musha_platform::boot_log::Level::Error,
+            "ERROR",
+            format_args!(
+                "cpu: rip image+0x{:x} rsp 0x{:x} stack used {} of {} bytes, never touched {}",
+                offset(rip),
+                rsp,
+                top - rsp,
+                top - base,
+                untouched
+            ),
+        );
+    } else {
+        crate::bootlog::event(
+            musha_platform::boot_log::Level::Error,
+            "ERROR",
+            format_args!(
+                "cpu: rip image+0x{:x} rsp 0x{:x} outside runtime stack; never touched {}",
+                offset(rip),
+                rsp,
+                untouched
+            ),
+        );
+        return;
+    }
+    let mut found = [0u64; 8];
+    let mut count = 0;
+    let mut at = rsp.max(base) & !7;
+    while at + 8 <= top && count < found.len() && at < rsp.max(base) + 16384 {
+        let value = unsafe { (at as *const u64).read_volatile() };
+        if image.contains(&value) {
+            found[count] = offset(value);
+            count += 1;
+        }
+        at += 8;
+    }
+    let mut text = [0u8; 8 * 25];
+    let mut used = 0;
+    for v in &found[..count] {
+        for b in b" image+0x" {
+            text[used] = *b;
+            used += 1;
+        }
+        let digits = hex(*v);
+        let first = digits.iter().position(|d| *d != b'0').unwrap_or(15);
+        for d in &digits[first..] {
+            text[used] = d.to_ascii_lowercase();
+            used += 1;
+        }
+    }
+    crate::bootlog::event(
+        musha_platform::boot_log::Level::Error,
+        "ERROR",
+        format_args!(
+            "cpu: stack image addresses{}",
+            core::str::from_utf8(&text[..used]).unwrap_or("")
+        ),
+    );
 }
 pub(crate) fn hex(value: u64) -> [u8; 16] {
     let mut bytes = [b'0'; 16];
@@ -235,15 +381,18 @@ pub(crate) fn hex(value: u64) -> [u8; 16] {
     bytes
 }
 extern "win64" fn fatal(frame: *const FaultFrame) -> ! {
-    #[cfg(feature = "ring3-lifecycle-probe")]
+    #[cfg(any(feature = "ring3-lifecycle-probe", external_app))]
     unsafe {
         crate::ring3::lifecycle::fault(
             frame as usize,
             (*frame).cs,
             (*frame).vector,
             (*frame).error,
+            (*frame).rip,
+            (*frame).rsp,
         );
     }
+    let _visible = musha_framebuffer::OutputGuard::allow();
     if FAULTING.swap(true, Ordering::AcqRel) {
         stop();
     }
@@ -257,10 +406,15 @@ extern "win64" fn fatal(frame: *const FaultFrame) -> ! {
     unsafe {
         let frame = &*frame;
         let ist2 = frame.vector == 2 || matches!(frame.vector, 1 | 18);
-        if frame.vector == 8 || ist2 {
+        if frame.vector == 8 || ist2 || frame.vector == 14 {
             let rsp: usize;
             asm!("mov {}, rsp",out(reg) rsp,options(nomem,nostack,preserves_flags));
-            let low = (*info).emergency_base + if ist2 { 16384 } else { 0 };
+            let low = (*info).emergency_base
+                + match frame.vector {
+                    8 => 0,
+                    14 => 32768,
+                    _ => 16384,
+                };
             if rsp < low || rsp >= low + 16384 {
                 stop();
             }
@@ -278,50 +432,62 @@ extern "win64" fn fatal(frame: *const FaultFrame) -> ! {
             crate::debug(&hex(frame.rsp));
             crate::debug(b"\n");
         }
-        let fb = (*info).framebuffer;
+        // #DF commonly follows a #PF whose delivery failed; CR2 then still
+        // holds that first fault address, so report it for both vectors.
         let mut cr2 = 0u64;
-        if frame.vector == 14 {
+        if matches!(frame.vector, 8 | 14) {
             asm!("mov {}, cr2",out(reg) cr2,options(nomem,nostack,preserves_flags));
         }
-        let m = grid::Metrics::new(fb.width, fb.height);
-        for y in m.y(grid::CORE)..m.y(grid::DISCOVERY + 4).min(fb.height) {
-            for x in m.x(grid::LABEL)..m.x(m.columns.saturating_sub(grid::MARGIN)) {
-                fb.pixel(x, y, fb.color(32, 0, 0));
-            }
+        let name = match frame.vector {
+            0 => "#DE",
+            1 => "#DB",
+            2 => "NMI",
+            3 => "#BP",
+            4 => "#OF",
+            5 => "#BR",
+            6 => "#UD",
+            7 => "#NM",
+            8 => "#DF",
+            10 => "#TS",
+            11 => "#NP",
+            12 => "#SS",
+            13 => "#GP",
+            14 => "#PF",
+            16 => "#MF",
+            17 => "#AC",
+            18 => "#MC",
+            19 => "#XM",
+            20 => "#VE",
+            21 => "#CP",
+            29 => "#VC",
+            30 => "#SX",
+            _ => "unknown",
+        };
+        if musha_platform::exceptions::hardware_error(frame.vector) {
+            crate::bootlog::event(
+                musha_platform::boot_log::Level::Error,
+                "ERROR",
+                format_args!(
+                    "cpu: exception {} (vector {}) error 0x{:x} rip 0x{:x} cr2 0x{:x}",
+                    name, frame.vector, frame.error, frame.rip, cr2
+                ),
+            );
+        } else {
+            crate::bootlog::event(
+                musha_platform::boot_log::Level::Error,
+                "ERROR",
+                format_args!(
+                    "cpu: exception {} (vector {}) error n/a rip 0x{:x} cr2 0x{:x}",
+                    name, frame.vector, frame.rip, cr2
+                ),
+            );
         }
-        fb.text_grid(
-            "CPU EXCEPTION",
-            grid::LABEL,
-            grid::CORE,
-            fb.color(255, 80, 80),
-        );
-        for (i, (label, value)) in [
-            ("VECTOR", frame.vector),
-            ("ERROR", frame.error),
-            ("RIP", frame.rip),
-            ("CR2", cr2),
-        ]
-        .iter()
-        .enumerate()
-        {
-            fb.text_grid(
-                label,
-                grid::LABEL,
-                grid::DISCOVERY + i,
-                fb.color(255, 220, 220),
-            );
-            let bytes = hex(*value);
-            // SAFETY: hex constructs only ASCII characters.
-            fb.text_grid(
-                core::str::from_utf8_unchecked(&bytes),
-                grid::VALUE,
-                grid::DISCOVERY + i,
-                fb.color(255, 220, 220),
-            );
+        if frame.cs & 3 == 0 {
+            stack_report(&*info, frame.rip, frame.rsp);
         }
         #[cfg(external_app)]
         if frame.cs & 3 == 3 {
-            crate::appconsole::fault(fb, frame.vector, frame.error, frame.rip, frame.rsp);
+            crate::appconsole::fault(frame.vector, frame.error, frame.rip, frame.rsp);
         }
         crate::debug(b"MUSHA: EXCEPTION VECTOR=");
         crate::debug(&hex(frame.vector));

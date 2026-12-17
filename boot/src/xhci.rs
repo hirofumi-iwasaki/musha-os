@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Own/reset, build permanent DMA rings, probe commands, then quiesce.
 use crate::{BootInfo, acpi, pci};
-use musha_framebuffer::metrics as grid;
 mod usb;
 struct Registers {
     base: usize,
@@ -293,6 +292,8 @@ fn reset(info: &BootInfo, c: pci::Controller) -> Result<(bool, u64), &'static st
 pub(crate) type Tick<'a> = dyn for<'e> FnMut(AppEvent<'e>) -> Result<bool, &'static str> + 'a;
 pub(crate) enum AppEvent<'a> {
     Ready(bool),
+    Pointer([i32; 3], u32),
+    InputPoll(&'a mut dyn FnMut(&mut Tick<'_>) -> Result<bool, &'static str>),
     Files(&'a mut musha_api::stream::Files<'static>),
     Retained(&'a mut dyn FnMut(&mut Tick<'_>) -> Result<bool, &'static str>),
     Keys(&'a [(u8, bool)]),
@@ -303,6 +304,7 @@ pub(crate) enum AppEvent<'a> {
 struct Probe {
     attempted: bool,
     keyboard: bool,
+    pointer: bool,
     storage: usize,
     readable_storage: usize,
 }
@@ -344,32 +346,92 @@ fn probe(
     );
     result
 }
-// Keep the storage Host and its exclusive DMA slice alive on the outer frame.
-// A nested input Host has a disjoint controller/DMA slice. Every keyboard cycle
-// advances the outer file transport once; errors unwind and quiesce both Hosts.
+// An input Host can be nested under the keyboard poll while the storage Host
+// remains on the outer frame. Each Host owns a disjoint controller/DMA slice;
+// errors unwind through every probe and its confirmed stop.
+fn live_mouse_probe(
+    info: &BootInfo,
+    index: usize,
+    keyboard_poll: &mut dyn FnMut(&mut Tick<'_>) -> Result<bool, &'static str>,
+    tick: &mut Tick<'_>,
+) -> Result<(), &'static str> {
+    let mut bridge = |event: AppEvent<'_>| match event {
+        // The keyboard already published input readiness to the application.
+        AppEvent::Ready(false) => Ok(false),
+        AppEvent::InputPoll(mouse_poll) => {
+            let mut combined_poll = |collector: &mut Tick<'_>| {
+                let mut combined = |event: AppEvent<'_>| match event {
+                    // run_pointer emits one idle tick per mouse poll. Advance
+                    // the keyboard exactly once while forwarding both devices
+                    // to the same guest input collector.
+                    AppEvent::Keys(_) => keyboard_poll(collector),
+                    AppEvent::Retained(_) | AppEvent::InputPoll(_) => Err("NESTED INPUT LOOP"),
+                    other => collector(other),
+                };
+                mouse_poll(&mut combined)
+            };
+            if !tick(AppEvent::InputPoll(&mut combined_poll))? {
+                while !combined_poll(tick)? {}
+            }
+            Ok(true)
+        }
+        AppEvent::Retained(_) => Err("NESTED STORAGE LOOP"),
+        other => tick(other),
+    };
+    let saved = crate::diagnostics::suspend_controller();
+    let result = probe(info, info.xhcis.entries[index], index, false, &mut bridge);
+    crate::diagnostics::resume_controller(saved);
+    if !result?.pointer {
+        return Err("MOUSE DISCONNECTED");
+    }
+    Ok(())
+}
 fn live_probe(
     info: &BootInfo,
     index: usize,
     keyboard: Option<usize>,
+    pointer: Option<usize>,
     tick: &mut Tick<'_>,
 ) -> Result<Probe, &'static str> {
     let mut bridge = |event: AppEvent<'_>| {
         if let AppEvent::Retained(poll) = event {
             if let Some(k) = keyboard.filter(|&k| k != index) {
                 crate::debug(b"MUSHA: CROSS_CONTROLLER_LIVE\n");
-                let mut input = |event: AppEvent<'_>| {
-                    if matches!(event, AppEvent::Keys(_)) && poll(tick)? {
-                        return Ok(true);
+                let mut input = |event: AppEvent<'_>| match event {
+                    AppEvent::Retained(_) => Err("NESTED STORAGE LOOP"),
+                    AppEvent::InputPoll(keyboard_poll) => {
+                        let mut with_storage = |collector: &mut Tick<'_>| {
+                            if poll(collector)? {
+                                Ok(true)
+                            } else {
+                                keyboard_poll(collector)
+                            }
+                        };
+                        if let Some(m) = pointer.filter(|&m| m != index && m != k) {
+                            live_mouse_probe(info, m, &mut with_storage, tick)?;
+                            return Ok(true);
+                        }
+                        if !tick(AppEvent::InputPoll(&mut with_storage))? {
+                            while !with_storage(tick)? {}
+                        }
+                        Ok(true)
                     }
-                    if matches!(event, AppEvent::Retained(_)) {
-                        return Err("NESTED STORAGE LOOP");
-                    }
-                    tick(event)
+                    other => tick(other),
                 };
                 let saved = crate::diagnostics::suspend_controller();
                 let result = probe(info, info.xhcis.entries[k], k, false, &mut input);
                 crate::diagnostics::resume_controller(saved);
                 result?;
+            } else if let Some(m) = pointer.filter(|&m| m != index) {
+                tick(AppEvent::Ready(false))?;
+                let mut with_idle = |collector: &mut Tick<'_>| {
+                    if poll(collector)? {
+                        Ok(true)
+                    } else {
+                        collector(AppEvent::Keys(&[]))
+                    }
+                };
+                live_mouse_probe(info, m, &mut with_idle, tick)?;
             } else {
                 tick(AppEvent::Ready(false))?;
                 let mut clock = acpi::Time::new(info.timer)?;
@@ -378,23 +440,58 @@ fn live_probe(
                 } else {
                     u64::MAX
                 };
-                while clock.now()? < end {
-                    if poll(tick)? || tick(AppEvent::Keys(&[]))? {
-                        break;
+                let mut with_idle = |collector: &mut Tick<'_>| {
+                    if poll(collector)? {
+                        Ok(true)
+                    } else {
+                        collector(AppEvent::Keys(&[]))
                     }
+                };
+                if !tick(AppEvent::InputPoll(&mut with_idle))? {
+                    while clock.now()? < end && !with_idle(tick)? {}
                 }
             }
             Ok(true)
         } else {
-            tick(event)
+            match event {
+                AppEvent::InputPoll(keyboard_poll) => {
+                    if let Some(m) = pointer.filter(|&m| m != index) {
+                        live_mouse_probe(info, m, keyboard_poll, tick)?;
+                        Ok(true)
+                    } else {
+                        tick(AppEvent::InputPoll(keyboard_poll))
+                    }
+                }
+                other => tick(other),
+            }
         }
     };
     probe(info, info.xhcis.entries[index], index, false, &mut bridge)
+}
+struct SessionEnd(core::cell::UnsafeCell<musha_platform::session_end::Trace>);
+unsafe impl Sync for SessionEnd {} // BSP-only; no references escape.
+static SESSION_END: SessionEnd = SessionEnd(core::cell::UnsafeCell::new(
+    musha_platform::session_end::Trace::new(),
+));
+pub(crate) fn request_session_stop(reason: &'static str) {
+    unsafe {
+        (&mut *SESSION_END.0.get()).request(reason);
+    }
+}
+pub(crate) fn session_end_reason() -> Option<&'static str> {
+    unsafe { (&*SESSION_END.0.get()).end().map(|end| end.reason) }
+}
+pub(crate) fn session_end_failed() -> bool {
+    unsafe { (&*SESSION_END.0.get()).end().is_some_and(|end| end.failed) }
 }
 pub(crate) fn run_session(
     info: &BootInfo,
     tick: &mut dyn FnMut(AppEvent<'_>) -> Result<bool, &'static str>,
 ) -> Result<(), &'static str> {
+    unsafe {
+        *SESSION_END.0.get() = musha_platform::session_end::Trace::new();
+    }
+    crate::bluetooth::reset_adapter_expectation();
     crate::timing::begin_session();
     let controllers = &info.xhcis.entries[..info.xhcis.count];
     crate::diagnostics::controller_limit(info.xhcis.truncated);
@@ -404,6 +501,7 @@ pub(crate) fn run_session(
             return Err("NOT FOUND");
         }
         let mut keyboard = None;
+        let mut pointer = None;
         let mut storage = None;
         let mut readable_storage = None;
         let mut success = false;
@@ -425,6 +523,9 @@ pub(crate) fn run_session(
                     success = true;
                     attempted |= report.attempted;
                     safe_empty[index] = !report.attempted;
+                    if report.pointer && pointer.is_none() {
+                        pointer = Some(index);
+                    }
                     if report.storage > 0 && storage.is_none() {
                         storage = Some(index);
                     }
@@ -448,7 +549,7 @@ pub(crate) fn run_session(
         // All first-pass hosts are halted with BME=0. Only untouched-slot
         // controllers may reinitialize rings without HCRST; PP is preserved.
         if musha_xhci::superspeed::rescan_allowed(
-            keyboard.is_some(),
+            keyboard.is_some() || pointer.is_some(),
             readable_storage.is_some(),
             attempted,
             0,
@@ -541,8 +642,8 @@ pub(crate) fn run_session(
             crate::debug(&crate::cpu::hex(controllers[k].bdf() as u64));
             crate::debug(b"\n");
         }
-        if let Some(index) = readable_storage.or(keyboard).or(storage) {
-            live_probe(info, index, keyboard, tick).map(|_| ())
+        if let Some(index) = readable_storage.or(keyboard).or(pointer).or(storage) {
+            live_probe(info, index, keyboard, pointer, tick).map(|_| ())
         } else {
             tick(AppEvent::Ready(false))?;
             if success { Ok(()) } else { Err(last_error) }
@@ -553,27 +654,38 @@ pub(crate) fn run_session(
         "RUN SESSION RESULT {}",
         result.err().unwrap_or("OK")
     ));
+    let ended = unsafe { (&mut *SESSION_END.0.get()).finish(result) };
+    crate::bootlog::device(
+        "bluetooth",
+        format_args!(
+            "Device session end result={} trigger={}",
+            if ended.failed { "error" } else { "ok" },
+            ended.trigger
+        ),
+    );
+    crate::bootlog::device(
+        "bluetooth",
+        format_args!("Device session reason={}", ended.reason),
+    );
+    if let Err(reason) = result {
+        crate::bootlog::event(
+            musha_platform::boot_log::Level::Ready,
+            "usb",
+            format_args!("session ended: {}", reason),
+        );
+    }
     if crate::app::VIEWER {
         return result;
     }
-    clear_line(info.framebuffer, grid::KEYBOARD);
-    unsafe {
-        info.framebuffer.text_grid(
-            if result.is_ok() {
-                if found_device {
-                    "USB DEVICE READY"
-                } else {
-                    "USB NO KBD/STORAGE"
-                }
-            } else {
-                "XHCI FAILED"
-            },
-            grid::LABEL,
-            grid::KEYBOARD,
-            info.framebuffer
-                .color(if result.is_ok() { 0 } else { 255 }, 240, 100),
-        );
-    }
+    crate::bootlog::detail(
+        "usb",
+        format_args!(
+            "session result={} found-device={}",
+            result.err().unwrap_or("ok"),
+            found_device
+        ),
+    );
+
     result
 }
 
@@ -629,6 +741,11 @@ fn event(
         None,
         None,
         None,
+        None,
+        None,
+        None,
+        None,
+        None,
     )
 }
 fn event_dispatch(
@@ -647,8 +764,13 @@ fn event_dispatch(
     mut saved: Option<&mut Option<[u32; 4]>>,
     bulk: Option<(usize, u8, u8)>,
     mut bulk_saved: Option<&mut Option<[u32; 4]>>,
+    mouse: Option<(usize, u8, u8)>,
+    mut mouse_saved: Option<&mut Option<[u32; 4]>>,
     short: Option<(usize, u32)>,
     mut residual: Option<&mut Option<u32>>,
+    mut extra: Option<&mut musha_xhci::mailbox::Mailbox>,
+    stop_event: Option<(usize, u8, u8)>,
+    mut stop_event_seen: Option<&mut bool>,
 ) -> Result<[u32; 4], &'static str> {
     let limit = if cfg!(feature = "xhci-command-timeout")
         || (transfer != 0 && cfg!(feature = "usb-descriptor-timeout"))
@@ -681,6 +803,7 @@ fn event_dispatch(
                 control,
             ];
             let kind = (control >> 10) & 63;
+            let mut fault = false;
             let done = match kind {
                 33 => {
                     let slot = if expected_slot == 255 {
@@ -728,12 +851,18 @@ fn event_dispatch(
                     true
                 }
                 32 => {
-                    if let (Some((data, requested)), Some(residual)) =
+                    if let (Some((pointer, slot, dci)), Some(seen)) =
+                        (stop_event, stop_event_seen.as_deref_mut())
+                        && musha_xhci::claim_stopped_event(words, pointer, slot, dci, seen)?
+                    {
+                        false
+                    } else if let (Some((data, requested)), Some(residual)) =
                         (short, residual.as_deref_mut())
-                        && let Some(remaining) = musha_xhci::control::short_residual(
+                        && let Some(remaining) = musha_xhci::control::endpoint_residual(
                             words,
                             data,
                             expected_slot,
+                            transfer,
                             requested,
                         )
                     {
@@ -741,7 +870,7 @@ fn event_dispatch(
                             return Err("DUPLICATE SHORT EVENT");
                         }
                         *residual = Some(remaining);
-                        false
+                        transfer > 1
                     } else if transfer == 0
                         || !musha_xhci::endpoint_completion(
                             words,
@@ -750,19 +879,28 @@ fn event_dispatch(
                             transfer,
                         )
                     {
-                        let stored = saved.as_deref_mut().is_some_and(|saved| {
-                            musha_xhci::defer_completion(words, deferred, saved)
-                        }) || bulk_saved
-                            .as_deref_mut()
-                            .is_some_and(|saved| musha_xhci::defer_completion(words, bulk, saved));
+                        let stored =
+                            saved.as_deref_mut().is_some_and(|saved| {
+                                musha_xhci::defer_completion(words, deferred, saved)
+                            }) || bulk_saved.as_deref_mut().is_some_and(|saved| {
+                                musha_xhci::defer_completion(words, bulk, saved)
+                            }) || mouse_saved.as_deref_mut().is_some_and(|saved| {
+                                musha_xhci::defer_completion(words, mouse, saved)
+                            }) || extra.as_deref_mut().is_some_and(|m| m.save(words));
                         if !stored {
-                            crate::diagnostics::transfer_failure(
-                                words,
-                                expected,
-                                expected_slot,
-                                transfer,
-                            );
-                            return Err("BAD TRANSFER");
+                            // Unclaimed events of the Bluetooth slot are consumed as a
+                            // Bluetooth fault; any other slot remains a shared-ring stop.
+                            if extra.as_deref_mut().is_some_and(|m| m.capture_fault(words)) {
+                                fault = transfer != 0 && (words[3] >> 24) as u8 == expected_slot;
+                            } else {
+                                crate::diagnostics::transfer_failure(
+                                    words,
+                                    expected,
+                                    expected_slot,
+                                    transfer,
+                                );
+                                return Err("BAD TRANSFER");
+                            }
                         }
                         false
                     } else {
@@ -783,6 +921,10 @@ fn event_dispatch(
             regs.write(runtime + 0x20, (regs.read(runtime + 0x20)? & !3) | 1)?; // IP ack, IE stays off
             if done {
                 return Ok(words);
+            }
+            // The waiting Bluetooth TD will not complete; stop waiting now.
+            if fault {
+                return Err("BT TRANSFER FAULT");
             }
         }
         if timeout_ms == 0 {
@@ -929,6 +1071,17 @@ fn command_probe(
         crate::debug(b"MUSHA: XHCI_NOOP_OK COUNT=");
         crate::debug(&crate::cpu::hex(COMMANDS as u64));
         crate::debug(b" COMMAND_WRAP_OK EVENT_WRAP_OK\n");
+        crate::debug(b"MUSHA: BT_CPU_STATE_BYTES/INLINE_OPTION/LEASE/HOST=");
+        for n in [
+            core::mem::size_of::<usb::bluetooth::Device>(),
+            core::mem::size_of::<Option<usb::bluetooth::Device>>(),
+            core::mem::size_of::<Option<usb::bluetooth::DeviceRef>>(),
+            core::mem::size_of::<Host>(),
+        ] {
+            crate::debug(&crate::cpu::hex(n as u64));
+            crate::debug(b" ");
+        }
+        crate::debug(b"\n");
         let mut host = Host {
             bdf: controller.bdf(),
             routed,
@@ -951,13 +1104,24 @@ fn command_probe(
             control_cursors: [musha_xhci::control::Cursor::NEW; 9],
             keyboard_pending: None,
             keyboard_saved: None,
+            mouse_pending: None,
+            mouse_saved: None,
             bulk_pending: None,
             bulk_saved: None,
+            stop_event: None,
+            stop_event_seen: false,
+            bt_disabled: false,
+            bt_deadline: None,
+            bt_control_pending: None,
+            dcbaa,
+            bt_mailbox: musha_xhci::mailbox::Mailbox::new(),
+            bluetooth: None,
         };
-        let keyboard = usb::enumerate(&mut host, &mut pool, dcbaa, discovery, tick)?;
+        let (keyboard, pointer) = usb::enumerate(&mut host, &mut pool, dcbaa, discovery, tick)?;
         Ok(Probe {
             attempted: host.attempted,
             keyboard,
+            pointer,
             storage: host.storage_matches,
             readable_storage: host.readable_storage,
         })
@@ -987,6 +1151,12 @@ fn command_probe(
     }
     crate::diagnostics::usb_stage("STOPPED DMA DISABLED");
     crate::debug(b"MUSHA: XHCI_QUIESCED DMA_DISABLED\n");
+    crate::debug(b"MUSHA: XHCI_QUIESCED BDF=");
+    crate::debug(&crate::cpu::hex(controller.bdf() as u64));
+    crate::debug(b" DMA_DISABLED\n");
+    if !unsafe { usb::bluetooth::release_stopped(controller.bdf()) } {
+        return Err("BT LEASE QUARANTINED");
+    }
     result
 }
 
@@ -1012,10 +1182,26 @@ struct Host<'a> {
     control_cursors: [musha_xhci::control::Cursor; 9],
     keyboard_pending: Option<(usize, u8, u8)>,
     keyboard_saved: Option<[u32; 4]>,
+    mouse_pending: Option<(usize, u8, u8)>,
+    mouse_saved: Option<[u32; 4]>,
     bulk_pending: Option<(usize, u8, u8)>,
     bulk_saved: Option<[u32; 4]>,
+    stop_event: Option<(usize, u8, u8)>,
+    stop_event_seen: bool,
+    bt_disabled: bool,
+    bt_deadline: Option<u64>,
+    bt_control_pending: Option<(u8, [usize; 3], usize)>,
+    dcbaa: usize,
+    bt_mailbox: musha_xhci::mailbox::Mailbox,
+    bluetooth: Option<usb::bluetooth::DeviceRef>,
 }
 impl Host<'_> {
+    fn io_timeout(&mut self) -> Result<u64, &'static str> {
+        match self.bt_deadline {
+            Some(end) => usb::bluetooth::remaining(end, self.clock.now()?),
+            None => Ok(1000),
+        }
+    }
     fn command(
         &mut self,
         parameter: usize,
@@ -1023,6 +1209,7 @@ impl Host<'_> {
         slot: u8,
     ) -> Result<[u32; 4], &'static str> {
         rescan_budget(self.clock)?;
+        let timeout = self.io_timeout()?;
         let address = self.command + self.producer.index * 16;
         if self.producer.index == TRBS - 2 {
             unsafe {
@@ -1062,13 +1249,18 @@ impl Host<'_> {
             self.ports,
             slot,
             0,
-            1000,
+            timeout,
             self.keyboard_pending,
             Some(&mut self.keyboard_saved),
             self.bulk_pending,
             Some(&mut self.bulk_saved),
+            self.mouse_pending,
+            Some(&mut self.mouse_saved),
             None,
             None,
+            Some(&mut self.bt_mailbox),
+            self.stop_event,
+            Some(&mut self.stop_event_seen),
         );
         if result.is_ok() || result == Err("COMMAND REJECTED") {
             self.producer.advance();
@@ -1088,14 +1280,47 @@ impl Host<'_> {
     }
 }
 
-fn clear_line(fb: musha_framebuffer::Framebuffer, row: usize) {
-    let m = grid::Metrics::new(fb.width, fb.height);
-    let y = m.y(row);
-    for row in y..(y + m.line_pitch).min(fb.height) {
-        for x in m.x(grid::LABEL)..m.x(m.status_end_column()).min(fb.width) {
-            unsafe {
-                fb.pixel(x, row, fb.color(12, 20, 32));
-            }
+/// Terminal application shutdown. Only the input loan publishes this hook;
+/// all controllers were acquired by run_session before the loan. Reuse requires
+/// true plus normal return through every enclosing session cleanup scope.
+pub(crate) fn quiesce_app(info: &BootInfo) -> bool {
+    let mut ok = true;
+    for c in &info.xhcis.entries[..info.xhcis.count] {
+        let bme = unsafe { pci::read(c.bus, c.device, c.function, 4) } & 4 != 0;
+        if !bme {
+            continue;
         }
+        let regs = Registers {
+            base: c.base,
+            bytes: c.bytes,
+        };
+        let halted = (|| {
+            let op = (regs.read(0)? & 255) as usize;
+            regs.write(op, regs.read(op)? & !0xd)?;
+            let mut time = acpi::Time::new(info.timer)?;
+            wait(&regs, &mut time, op + 4, 1, 1, 100)
+        })();
+        unsafe {
+            pci::disable_dma(*c);
+        }
+        let stopped =
+            halted.is_ok() && unsafe { pci::read(c.bus, c.device, c.function, 4) } & 4 == 0;
+        crate::debug(if stopped {
+            b"MUSHA: APP_INPUT_QUIESCED BDF="
+        } else {
+            b"MUSHA: APP_INPUT_QUIESCE_FAILED BDF="
+        });
+        crate::debug(&crate::cpu::hex(c.bdf() as u64));
+        crate::debug(b"\n");
+        ok &= stopped;
+    }
+    ok
+}
+
+/// # Safety
+/// No callback/Host/file-session references remain and DMA stop is confirmed.
+pub(crate) unsafe fn release_files_stopped() {
+    unsafe {
+        usb::release_files_stopped();
     }
 }
