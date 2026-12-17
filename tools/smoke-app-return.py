@@ -22,6 +22,7 @@ p.add_argument('--output', type=Path, required=True)
 p.add_argument('--firmware-dir', type=Path, required=True)
 p.add_argument('--qemu', default='qemu-system-x86_64')
 p.add_argument('--format', choices=['fat32','exfat'], default='fat32')
+p.add_argument('--second-exit42', type=Path, help='Launch SECOND.ELF on the second pass, expecting exit 42')
 p.add_argument('--selected-name', action='store_true', help='Rename fixture to SECOND.ELF and launch from viewer, checking its real display name')
 p.add_argument('--lan', action='store_true', help='Require a real UDP echo after every viewer restart')
 p.add_argument('--echo-disabled', action='store_true', help='Verify default-off with a real DHCP lease and no UDP reply after each restart')
@@ -40,6 +41,11 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 image = o/'data.img'
 fixture.fixture(image, a.efi.resolve(), a.elf.read_bytes(), a.format)
+if a.second_exit42:
+    if (a.format != 'fat32' or a.launches < 2 or a.selected_name or a.input
+            or a.quarantine or a.screen_reference):
+        p.error('Second ELF requires a multi-launch FAT32 autorun test')
+    fixture.fixture(image, a.efi.resolve(), a.second_exit42.read_bytes(), a.format, second=True)
 if a.selected_name:
     if a.format!='fat32' or a.quarantine or a.screen_reference: raise ValueError('selected-name needs FAT32 functional fixture')
     with image.open('r+b') as media:
@@ -75,6 +81,8 @@ if a.lan or a.echo_disabled:
     configure_echo_boot(cmd, o, efi=a.efi, enabled=a.lan)
 (o/'command.json').write_text(json.dumps(cmd, indent=2)+'\n')
 report = {'scope': 'QEMU only; no physical USB acceptance', 'passed': False, 'format': a.format, 'lan': a.lan, 'launches': [], 'efi_sha256': hashlib.sha256(a.efi.read_bytes()).hexdigest(), 'elf_sha256': hashlib.sha256(a.elf.read_bytes()).hexdigest()}
+if a.second_exit42:
+    report['second_sha256'] = hashlib.sha256(a.second_exit42.read_bytes()).hexdigest()
 with (o/'qemu.log').open('w') as log:
     proc = subprocess.Popen(cmd, stdout=log, stderr=log)
     try:
@@ -142,10 +150,17 @@ with (o/'qemu.log').open('w') as log:
                     wait('R2 INPUT READY', start)
                     key('a')
                     key('q')
-                recovered = wait('APP_RECOVERED KIND='+format(a.outcome, '016X'), start)
+                second = a.second_exit42 is not None and launch == 1
+                outcome, expected = (0, 42) if second else (a.outcome, a.detail)
+                recovered = wait('APP_RECOVERED KIND=', start)
                 scrub = wait('APP_ARENA_SCRUBBED VIEWER_RESTART', recovered)
                 frame = wait('VIEWER_FRAME LIST', scrub)
                 text = debug.read_text()
+                assert text[recovered:scrub].startswith('APP_RECOVERED KIND='+format(outcome, '016X'))
+                if a.second_exit42:
+                    assert 'NET_QUIESCED DMA_DISABLED' in text[start:recovered]
+                    name = 'SECOND.ELF' if second else 'AUTORUN.ELF'
+                    assert 'app: starting '+name in text[start:scrub], text[start:scrub]
                 if a.selected_name:
                     assert 'app: starting SECOND.ELF' in text[start:scrub],text[start:scrub]
                     assert 'app: SECOND.ELF exited, status' in text[start:scrub],text[start:scrub]
@@ -173,15 +188,21 @@ with (o/'qemu.log').open('w') as log:
                                     if a.echo_disabled: break
                                     raise RuntimeError('No UDP echo after viewer restart')
                 call('screendump', {'filename': str(o/('viewer-'+str(launch)+'.ppm'))})
-                detail = int(re.search(r'APP_RECOVERED KIND=[0-9A-F]{16} DETAIL=([0-9A-F]{16})', text[recovered:]).group(1), 16)
-                if a.detail is not None:
-                    assert detail == a.detail, (detail, a.detail)
-                report['launches'].append({'index': launch, 'outcome': a.outcome, 'detail': detail, 'lan_echo': a.lan, 'echo_disabled_verified': a.echo_disabled, 'viewer': True, 'scrub_after_dma': True})
+                detail = int(re.search(r'APP_RECOVERED KIND=[0-9A-F]{16} DETAIL=([0-9A-F]{16})', text[recovered:scrub]).group(1), 16)
+                if expected is not None:
+                    assert detail == expected, (detail, expected)
+                report['launches'].append({'index': launch, 'outcome': outcome, 'detail': detail, 'lan_echo': a.lan, 'echo_disabled_verified': a.echo_disabled, 'viewer': True, 'scrub_after_dma': True})
                 print('PASS app return '+str(launch), flush=True)
                 if launch+1<a.launches:
                     start = len(debug.read_text())
                     selected_index = (len(fixture.module('make-exfat-fixture').build()[1]['files']) if a.format=='exfat' else 1)
-                    key('end')  # AUTORUN was appended after all original root files.
+                    key('end')
+                    if a.second_exit42:
+                        wait('VIEWER_FRAME LIST 0000000000000002', start)
+                        if launch == 0:
+                            selected_index = 2
+                        else:
+                            key('up')
                     wait('VIEWER_FRAME LIST '+format(selected_index, '016X'), start)
                     key('ret')
                     wait('VIEWER_ELF_SELECTED SAME_VALIDATION', start)

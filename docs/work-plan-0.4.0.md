@@ -1,5 +1,7 @@
 # v0.4.0 work plan / 作業計画
 
+[Integration plan / 統合方針と受入項目](integration-0.4.0.md)
+
 ## English
 
 Status: owner-approved plan aligned to scope decisions, 2026-10-15. The [17-goal scope](release-scope-0.4.0.md) is authoritative; ✔ decisions are not proposals. Stage1 is committed as `35545a6`; stage2 CONFIG/log/display/normal timing is committed as `f2d3f30`, with [full local regression](stage2-full-regression-0.4.0.md) and [earlier checks](stage2-0.4.0-results.md). Stage3 local implementation and [full regression evidence](stage3-0.4.0-progress.md) accompany this owner-authorized implementation commit. Physical and formal release gates remain open. See [code review](scope-review-0.4.0.md) and [formatted-media procedure](formatted-media-boot-verification.md). Published assets/tags and historical hardware records stay unchanged. Reference devices and approved keys are the scope's reference-device table.
