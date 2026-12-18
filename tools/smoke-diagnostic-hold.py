@@ -3,6 +3,7 @@
 """QEMU sequential diagnostic log survives session stop without rotating pages."""
 import argparse, hashlib, importlib.util, json, shutil, socket, subprocess, time
 from pathlib import Path
+VERSION = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--firmware-dir', type=Path, required=True)
@@ -86,7 +87,7 @@ try:
                         assert not any('app: starting external ELF' in x for x in primary),'absent ELF launched'
                         if not storage:
                             assert any('ERROR: storage: no readable boot media found' in x for x in retained),'no required media error'
-                            assert not any('Musha-OS 0.4.0 ready' in x for x in primary),'unreadable medium declared ready'
+                            assert not any(f'Musha-OS {VERSION} ready' in x for x in primary),'unreadable medium declared ready'
                         if storage:assert escaped and 'OS_READY STATIC_COOPERATIVE FILE_VIEWER' in text,'readable medium never entered viewer'
                         (d/'primary.txt').write_text('\n'.join(primary)+'\n')
                         (d/'ring.txt').write_text('\n'.join(retained)+'\n')

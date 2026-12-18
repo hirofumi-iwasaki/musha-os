@@ -310,7 +310,6 @@ extern "win64" fn dispatch(frame: &mut Frame) {
                     crate::external::exited(frame.rdi as i32);
                     crate::bootstate::update(|r, _| r.finish(true));
                     crate::debug(b"MUSHA: EXTERNAL_APP_EXIT\n");
-                    lifecycle::exit(frame.rdi);
                 }
                 #[cfg(any(feature = "ring3-lifecycle-probe", external_app))]
                 lifecycle::exit(frame.rdi);

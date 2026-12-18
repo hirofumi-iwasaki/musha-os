@@ -22,11 +22,11 @@ p.add_argument('--output', type=Path, required=True)
 p.add_argument('--firmware-dir', type=Path, required=True)
 p.add_argument('--qemu', default='qemu-system-x86_64')
 p.add_argument('--format', choices=['fat32','exfat'], default='fat32')
-p.add_argument('--second-exit42', type=Path, help='Launch SECOND.ELF on the second pass, expecting exit 42')
+p.add_argument('--second-exit42', type=Path, help='Launch SECOND.ELF on even-numbered passes, expecting exit 42')
 p.add_argument('--selected-name', action='store_true', help='Rename fixture to SECOND.ELF and launch from viewer, checking its real display name')
 p.add_argument('--lan', action='store_true', help='Require a real UDP echo after every viewer restart')
 p.add_argument('--echo-disabled', action='store_true', help='Verify default-off with a real DHCP lease and no UDP reply after each restart')
-p.add_argument('--launches', type=int, choices=range(1, 4), default=3)
+p.add_argument('--launches', type=int, choices=range(1, 33), default=3)
 p.add_argument('--quarantine', action='store_true', help='Expect stop-failure injection and forbid arena reuse')
 p.add_argument('--screen-reference', type=Path, help='Feature-free screen-only comparison against verified return frame')
 p.add_argument('--input', action='store_true', help='Drive existing r2 keyboard input sample with A/Q down/up')
@@ -150,7 +150,7 @@ with (o/'qemu.log').open('w') as log:
                     wait('R2 INPUT READY', start)
                     key('a')
                     key('q')
-                second = a.second_exit42 is not None and launch == 1
+                second = a.second_exit42 is not None and launch % 2 == 1
                 outcome, expected = (0, 42) if second else (a.outcome, a.detail)
                 recovered = wait('APP_RECOVERED KIND=', start)
                 scrub = wait('APP_ARENA_SCRUBBED VIEWER_RESTART', recovered)
@@ -199,7 +199,7 @@ with (o/'qemu.log').open('w') as log:
                     key('end')
                     if a.second_exit42:
                         wait('VIEWER_FRAME LIST 0000000000000002', start)
-                        if launch == 0:
+                        if not second:
                             selected_index = 2
                         else:
                             key('up')

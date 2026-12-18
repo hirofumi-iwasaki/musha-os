@@ -13,11 +13,12 @@ impl Device {
         crate::bootlog::device(
             "bluetooth",
             format_args!(
-                "ENC wait mode={} handle={:04x} elapsed={}ms accepted={}",
+                "ENC wait mode={} handle={:04x} elapsed={}ms accepted={} events-after-accept={}",
                 w.mode.name(),
                 w.handle,
                 w.elapsed,
-                w.accepted
+                w.accepted,
+                w.events_after_accept
             ),
         );
         crate::bootlog::device(

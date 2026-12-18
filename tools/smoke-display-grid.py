@@ -3,6 +3,7 @@
 """Capture a display-grid-probe stage held by MUSHA_GRID_HOLD; local QEMU only."""
 import argparse,ast,json,re,shutil,socket,subprocess,time,hashlib,importlib.util
 from pathlib import Path
+VERSION = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--efi',required=True,type=Path);p.add_argument('--resolution',required=True);p.add_argument('--stage',choices=['starting','diagnostics'],required=True);p.add_argument('--output',required=True,type=Path);a=p.parse_args()
 root=Path(__file__).resolve().parents[1];o=a.output.resolve();o.mkdir(parents=True,exist_ok=False)
 w,h=map(int,a.resolution.split('x'));scale=max(1,min(4,(h+300)//600));fw=Path('/opt/homebrew/share/qemu')
@@ -50,13 +51,13 @@ with (o/'qemu.log').open('w') as log:
    ctl('qmp_capabilities')
    while time.monotonic()<end:
     ctl('screendump',{'filename':str(o/'screen.ppm')});rows=read_screen()
-    if rows and ('Musha-OS 0.4.0 starting' if a.stage=='starting' else 'pci: devices=') in '\n'.join(rows):break
+    if rows and (f'Musha-OS {VERSION} starting' if a.stage=='starting' else 'pci: devices=') in '\n'.join(rows):break
     time.sleep(.1)
    else:raise RuntimeError('Stage not visible')
    (o/'screen.txt').write_text('\n'.join(rows)+'\n')
-   expected = 'Musha-OS 0.4.0 starting' if a.stage == 'starting' else 'pci: devices='
+   expected = f'Musha-OS {VERSION} starting' if a.stage == 'starting' else 'pci: devices='
    assert expected in '\n'.join(rows), rows
-   assert ('Musha-OS 0.4.0 starting' in rows[0]) if a.stage=='starting' else any(line.startswith('[') for line in rows), 'header or device timestamp missing at left origin'
+   assert (f'Musha-OS {VERSION} starting' in rows[0]) if a.stage=='starting' else any(line.startswith('[') for line in rows), 'header or device timestamp missing at left origin'
    (o/'result.json').write_text(json.dumps({'passed':True,'resolution':[w,h],'stage':a.stage,'scale':scale,'efi_sha256':hashlib.sha256(a.efi.read_bytes()).hexdigest(),'scope':'test-only exact GOP selection and stage hold; not distribution EFI','command':cmd},indent=2)+'\n')
  finally:
   proc.terminate();proc.wait(timeout=10);qmp.unlink(missing_ok=True)

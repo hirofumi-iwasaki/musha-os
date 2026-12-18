@@ -296,6 +296,15 @@ mod tests {
         assert!(p.load_segment(0, &b, &mut dst[..100]).is_err());
     }
     #[test]
+    fn truncated_header_or_abi_note_never_yields_a_load_plan() {
+        let image = fixture();
+        for end in (0..176).chain(0x2000..image.len()) {
+            assert!(Plan::parse(&image[..end]).is_err(), "prefix {end}");
+        }
+        assert!(Plan::parse(&image).is_ok());
+    }
+
+    #[test]
     fn malformed_headers_notes_and_limits() {
         let original = fixture();
         for (o, v, n) in [

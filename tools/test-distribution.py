@@ -122,6 +122,20 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):update.update(z,v,self.root/'backup',True)
         (v/'readme.txt').unlink();(v/'README.TXT').symlink_to(self.root/'outside')
         with self.assertRaises(ValueError):update.update(z,v,self.root/'backup',True)
+    def test_default_stage_preserves_published_and_explicit_history(self):
+        old, _, _ = self.legacy()
+        base = release_catalog()
+        self.assertGreaterEqual(len(base['EFI/BOOT/BOOTX64.EFI']), 2)
+        for i, extra in enumerate(([], [old])):
+            out = release.stage(self.root / str(i), self.efi, self.prov, previous_packages=extra)
+            manifest, _ = read_zip(out / f'musha-os-{VERSION}-x64.zip')
+            catalog = manifest['previous_hashes']
+            self.assertEqual(catalog, release_catalog(extra))
+            for name, hashes in base.items():
+                self.assertTrue(set(hashes) <= set(catalog[name]))
+            if extra:
+                self.assertIn(hashlib.sha256(b'old EFI').hexdigest(), catalog['EFI/BOOT/BOOTX64.EFI'])
+
     def test_reproducibility_assets_and_rust_release_gate(self):
         a=release.stage(self.root/'one',self.efi,self.prov);b=release.stage(self.root/'two',self.efi,self.prov)
         result=comparison.compare(a,b,'same-source');self.assertTrue(result['passed']);self.assertFalse(result['sdk_runtime_complete'])

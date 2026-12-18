@@ -695,3 +695,18 @@ fn operation_cancel_or_error_at_every_sector_preserves_output() {
     }
     assert!(core::mem::size_of::<Read>() < 12288);
 }
+
+#[test]
+fn fat32_claimed_extent_cannot_cross_physical_end() {
+    for size in [512, 4096] {
+        let disk = Disk::new(size, 0);
+        let limit = disk.total() - 1;
+        let mut output = [0xa5; 1200];
+        let result = read_root(limit, size, b"DIAGNOSETXT", &mut output, &mut |l, b| {
+            assert!(l < limit);
+            disk.read(l, b)
+        });
+        assert!(result.is_err());
+        assert_eq!(output, [0xa5; 1200]);
+    }
+}

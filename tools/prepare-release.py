@@ -51,7 +51,7 @@ def documentation_zip(output, files):
 
 def stage(destination, efi, provenance, release=False, version=None, previous_packages=(), docs_complete=False, sdk_samples=None):
     """Stage deterministic development assets; no device/publication operation."""
-    from distribution import drive_payload, previous_catalog, digest
+    from distribution import drive_payload, release_catalog, digest
     version = version or (ROOT / 'VERSION').read_text().strip()
     version_check(version, provenance.get('tag'))
     if version != (ROOT / 'VERSION').read_text().strip() or provenance.get('version', version) != version:
@@ -74,7 +74,7 @@ def stage(destination, efi, provenance, release=False, version=None, previous_pa
             payload,
             version,
             provenance,
-            previous_catalog(previous_packages),
+            release_catalog(previous_packages),
         )
         spec = importlib.util.spec_from_file_location('usb_image', ROOT / 'tools/make-usb-image.py')
         usb = importlib.util.module_from_spec(spec)

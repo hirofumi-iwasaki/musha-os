@@ -1,0 +1,103 @@
+{
+  "DIAGNOSE.TXT": [
+    "a2f14cfbcd82129dc58b511e8929f478efa397a9f4423d890777c38de25c0326"
+  ],
+  "DOCS/LICENSE": [
+    "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  ],
+  "DOCS/NOTICE": [
+    "9ab4a016eb611041d3a4848581dba769a0adc5f899eebae6a891053c747ea131"
+  ],
+  "DOCS/distribution-usage.md": [
+    "de26e55ef0bfc916b530e6ccba259c55cd79229a642562ec82137c26ba78fc42"
+  ],
+  "DOCS/external-app.md": [
+    "6b5a3f36528bd33a8d0d7bef7ded9e9262ef36539a61115f67357202486dfef0"
+  ],
+  "DOCS/file-viewer.md": [
+    "e1c37be3c99943144b1ed5dffd6d3f41c047383f053a3858a590e710e0547353"
+  ],
+  "DOCS/sdk-guide.md": [
+    "d024dad4cf5f174185c43ac61d3d8a82458a965663643bfcb4869be32056709c"
+  ],
+  "DOCS/third_party/bluetooth-crypto-licenses/COPYING": [
+    "2959e3634ef4e192132da1c06f05450b335659b2c5c932c659fab3b791f7f4de"
+  ],
+  "DOCS/third_party/bluetooth-crypto-licenses/SHA256SUMS": [
+    "46fb8e1312677354e24950adc2aa8096ecb3da7bddaec8b09ac154bfab7e7af7"
+  ],
+  "DOCS/third_party/bluetooth-crypto-licenses/UPSTREAM.json": [
+    "ee281d17c661a54a23f16c8b81843b9820cfcf5652f3fb7ccfacb1b6994d70ee"
+  ],
+  "DOCS/third_party/freebsd-apple-bce/COPYING": [
+    "e6e12b94be39f858610a5f96df09ad4925d19b8ddee9d82bed70f475e59bbb2a"
+  ],
+  "DOCS/third_party/freebsd-apple-bce/UPSTREAM": [
+    "daed2de310e24286c70f1cd22fc5a2b089a029b6ef5ce21efc4819257ae56fb1"
+  ],
+  "DOCS/third_party/freebsd-e1000/COPYING": [
+    "19fb3f9f0546ad11e115c5bf9c3de4fad7d5f7386db2a5876073d8662ab610e1"
+  ],
+  "DOCS/third_party/freebsd-e1000/UPSTREAM": [
+    "da9b820fbdb9a469f425cfc69c590bc6763da5fffceea96d9b1667e002027937"
+  ],
+  "DOCS/third_party/lwip/COPYING": [
+    "ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b"
+  ],
+  "DOCS/third_party/lwip/COPYING-DHCP": [
+    "e9259f2aa80629a463218d8926d78f16a68bb6a9694ec00ed2316549966103b9"
+  ],
+  "DOCS/third_party/lwip/UPSTREAM": [
+    "dd91363beabbd5f9e9eced7181f429814620c97bce23db8dc4215bb4961583d0"
+  ],
+  "DOCS/third_party/r-efi/AUTHORS": [
+    "ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7"
+  ],
+  "DOCS/third_party/r-efi/UPSTREAM": [
+    "a42d4ac4569fb0c14fc804728f7f6e28c94e04302dbd28954a87319f2a64c08b"
+  ],
+  "EFI/BOOT/BOOTX64.EFI": [
+    "ba23cabb988af8349924b78914000d030899ac3589568ce8b79fa7e3bcf21cad",
+    "ec87fb80ce7903d822e822bc7bb1326997ec5bb67bb2d4db2ee599c0c939fd64"
+  ],
+  "LICENSE": [
+    "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  ],
+  "NOTICE": [
+    "ab08ea64992b7e2149501b6da541d0a361e70aace64e5085a1ebaf79b1b3bb50"
+  ],
+  "README.TXT": [
+    "c4cb7635588990293627b374924eec5e28b13f462e4e0291ea291b9f85e0f95d",
+    "ca1b88ad3d5a31e0f3dcf7a1d1e0115a682af3807b13629e3067305c6ab52f5e"
+  ],
+  "musha-install.json": [
+    "f4f896372a3ee2405184e436391ae6adeb6c300787d78898a894a398a81fe046"
+  ],
+  "third_party/freebsd-apple-bce/COPYING": [
+    "e6e12b94be39f858610a5f96df09ad4925d19b8ddee9d82bed70f475e59bbb2a"
+  ],
+  "third_party/freebsd-apple-bce/UPSTREAM": [
+    "daed2de310e24286c70f1cd22fc5a2b089a029b6ef5ce21efc4819257ae56fb1"
+  ],
+  "third_party/freebsd-e1000/COPYING": [
+    "19fb3f9f0546ad11e115c5bf9c3de4fad7d5f7386db2a5876073d8662ab610e1"
+  ],
+  "third_party/freebsd-e1000/UPSTREAM": [
+    "da9b820fbdb9a469f425cfc69c590bc6763da5fffceea96d9b1667e002027937"
+  ],
+  "third_party/lwip/COPYING": [
+    "ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b"
+  ],
+  "third_party/lwip/UPSTREAM": [
+    "b8d20658125e6ea073579f54279617d62d57eef31057609d4b4a5d5c05da5b30"
+  ],
+  "third_party/r-efi/AUTHORS": [
+    "ff92bed461f50338dd703a9ba9aee496a425957873df1d91192776e4bdf5dda7"
+  ],
+  "third_party/r-efi/UPSTREAM": [
+    "a42d4ac4569fb0c14fc804728f7f6e28c94e04302dbd28954a87319f2a64c08b"
+  ],
+  "update-manifest.json": [
+    "1d372b1cb715e6becc6aae9da6b6d409500c34fdb2325ddadcd5eb177c37580f"
+  ]
+}

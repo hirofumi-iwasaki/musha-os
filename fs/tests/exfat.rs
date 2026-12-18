@@ -901,3 +901,25 @@ fn mixed_basic_data_keeps_exfat_first_rule_and_fat32_ambiguity() {
     gpt_resign(&mut d, size);
     assert_eq!(discover_result(&d, size), Ok(()));
 }
+
+#[test]
+fn exfat_truncated_medium_rejected_before_out_of_range_io() {
+    let image = normal();
+    let blocks = (image.len() / 512) as u64;
+    for limit in [1, 11, 23, blocks - 1] {
+        let mut w = Box::new(Workspace::new());
+        let mut read = reader(&image);
+        let result = FileSystem::mount(
+            limit,
+            512,
+            0,
+            limit,
+            |l, b| {
+                assert!(l < limit);
+                read(l, b)
+            },
+            &mut w,
+        );
+        assert!(result.is_err(), "sector count {limit}");
+    }
+}

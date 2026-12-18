@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+VERSION = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 import shutil
 import socket
 import struct
@@ -323,13 +324,13 @@ def main():
                         assert dimensions and tuple(map(int,dimensions.groups()))==(4096,2160)
                     rows=screen_rows(d/'screen.ppm', viewer=not a.hold_app_log);screen='\n'.join(rows);(d/'screen.txt').write_text(screen+'\n')
                     if a.hold_app_log:
-                        sequence=[] if a.app_log_level=='quiet' else ['Musha-OS 0.4.0 ready']
+                        sequence=[] if a.app_log_level=='quiet' else [f'Musha-OS {VERSION} ready']
                         if name!='too-small': sequence.append('app: starting AUTORUN.ELF')
                         if name=='hello-fat32': sequence.append('Hello Musha-OS!')
                         sequence.append(hold_terminal)
                         positions=[screen.index(line) for line in sequence]
                         assert positions==sorted(positions),screen
-                        if a.app_log_level=='quiet': assert 'Musha-OS 0.4.0 ready' not in screen,screen
+                        if a.app_log_level=='quiet': assert f'Musha-OS {VERSION} ready' not in screen,screen
                         if kind=='fault': assert 'error=n/a' in screen,screen
                         if a.normal:
                             assert text=='','Normal held EFI emitted debug output'
@@ -338,10 +339,10 @@ def main():
                         else:
                             primary=[line.split('MUSHA: LOG ',1)[1] for line in text.splitlines() if 'MUSHA: LOG ' in line]
                             joined='\n'.join(primary)
-                            ordered=['Musha-OS 0.4.0 ready']+[x for x in sequence if x!='Musha-OS 0.4.0 ready']
+                            ordered=[f'Musha-OS {VERSION} ready']+[x for x in sequence if x!=f'Musha-OS {VERSION} ready']
                             locations=[joined.index(x) for x in ordered]
                             assert locations==sorted(locations),joined
-                            assert text.index('XHCI_QUIESCED DMA_DISABLED')<text.index('MUSHA: LOG Musha-OS 0.4.0 ready'),text
+                            assert text.index('XHCI_QUIESCED DMA_DISABLED')<text.index(f'MUSHA: LOG Musha-OS {VERSION} ready'),text
                             retained=text.rsplit('MUSHA: RING_BEGIN\n',1)[1].split('MUSHA: RING_END',1)[0]
                             assert all(x in retained for x in ordered),retained
                             if kind=='reject':
@@ -407,7 +408,7 @@ def main():
                                         column=0
                                         if row+1<rows: row+=1
                                         else: expected.pop(0);expected.append([' ']*columns)
-                                    for ch in 'Musha-OS 0.4.0 ready\napp: starting AUTORUN.ELF\n'+'Z'*4096:
+                                    for ch in f'Musha-OS {VERSION} ready\napp: starting AUTORUN.ELF\n'+'Z'*4096:
                                         if ch=='\n': newline();continue
                                         if column==columns: newline();column=2
                                         expected[row][column]=ch;column+=1

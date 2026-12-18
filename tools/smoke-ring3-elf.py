@@ -3,6 +3,7 @@
 """C2 SDK C execution and kernel rejection tests. Local QEMU, never host syscalls."""
 import argparse, hashlib, json, os, pathlib, shutil, struct, subprocess, time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
+VERSION = (pathlib.Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 p=argparse.ArgumentParser();p.add_argument('--firmware-dir',required=True,type=pathlib.Path);p.add_argument('--qemu',default='qemu-system-x86_64');p.add_argument('--case',default='all');p.add_argument('--lifecycle',action='store_true');p.add_argument('--output',type=pathlib.Path);a=p.parse_args()
 out=a.output.resolve() if a.output else ROOT/('out/ring3-lifecycle' if a.lifecycle else 'out/ring3-elf');out.mkdir(parents=True,exist_ok=True)
 report={'scope':'C3 repeated launch and OS return' if a.lifecycle else 'C2 embedded SDK C ELF; no Rust guest or production loader','commands':[],'cases':[]}
@@ -58,7 +59,7 @@ try:
     while time.monotonic()<deadline:
      text=debug.read_text()
      if a.lifecycle:
-      if 'C3_OS_RESUMED\n' in text and 'MUSHA: VIEWER_FRAME LIST' in text and 'Musha-OS 0.4.0 ready' in text:break
+      if 'C3_OS_RESUMED\n' in text and 'MUSHA: VIEWER_FRAME LIST' in text and f'Musha-OS {VERSION} ready' in text:break
       if 'EXCEPTION VECTOR=' in text and text.endswith('\n'):
        if expected=='fatal':break
        raise RuntimeError(text)

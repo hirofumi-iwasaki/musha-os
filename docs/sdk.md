@@ -1,4 +1,4 @@
-# C SDK for Musha-OS 0.3.0 candidates
+# Musha-OS SDK (r1 / r2)
 
 Status: current
 
@@ -14,12 +14,12 @@ Only r2 with INPUT permission reopens USB after the old runtime releases its are
 
 Keyboard down/up includes HID usage/modifiers. Mouse-only sessions work without a keyboard. Relative X/Y/buttons use boot format; wheel is enabled only for the validated signed8 relative descriptor subset, otherwise boot mode supplies wheel0. Absolute usb-tablet is not converted. The current live keyboard/mouse Host (or mouse-only Host) is serviced; simultaneous mouse input on a separate third controller is not integrated. Overflow preserves64 older FIFO records then reports a saturated dropped count; consumers must reset held-state assumptions because lost clicks/motion are not reconstructed. Viewer mouse UI is excluded, gamepad production/Bluetooth is stage6, viewer return stage5.
 
-Build standalone C r2 with `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build` (NOTE permissions default15; --permissions can restrict them). Rust: `python3 tools/build-rust.py --r2 --output build`. These use generated NOTE/types and the existing ELF checker. Rust uses pinned1.99.0/rust-src, custom static SSE2/no-red-zone target and rebuilt core/compiler_builtins; Bootstrap enables build-std/JSON target only. Never execute guest ELFs on the host. Separate SDK archives remain development-qualified; the Rust release gate stays closed pending remaining stage4/full acceptance.
+From the extracted C SDK root, build r2 with `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build` (NOTE permissions default15; --permissions can restrict them). From the extracted Rust SDK root run `python3 tools/build-rust.py --r2 --output build`. These use generated NOTE/types and the existing ELF checker. Rust uses pinned1.99.0/rust-src, custom static SSE2/no-red-zone target and rebuilt core/compiler_builtins; Bootstrap enables build-std/JSON target only. Never execute guest ELFs on the host. Both SDKs are experimental. Physical acceptance is pending.
 
 
 Start with the [C programming guide](sdk-guide.md) to write your own program.
 
-The separate `musha-os-vVERSION-x64-c-sdk.zip` contains C sources, crt0, minimal libmusha/memory routines, linker script, headers, ABI schema, ELF checker, tests, C Hello and a CMake entry point. Extract into any directory, including a path containing spaces. It has no dependency on the OS source checkout. The ABI is **experimental candidate r1**, not frozen compatibility. Rust is excluded from this C archive; its separate development SDK is described above. No libc/POSIX or practical application I/O is supplied.
+The separate `musha-os-0.4.1-c-sdk.zip` contains C sources, crt0, minimal libmusha/memory routines, linker script, headers, ABI schema, ELF checker, tests, C Hello and a CMake entry point. Extract into any directory, including a path containing spaces. It has no dependency on the OS source checkout. The ABI is **experimental candidate r1**, not frozen compatibility. Rust is excluded from this C archive; its separate development SDK is described above. No libc/POSIX or practical application I/O is supplied.
 
 Required: Python 3, Clang with x86-64 ELF support, and LLVM LLD (`ld.lld` or `rust-lld`). CMake 3.20+ is optional. `CC` selects Clang; `LD_LLD` selects LLD. With a standalone LLD, Rust is not required. If LLD is omitted, the checker can use the installed Rust toolchain's LLD (repository validation uses pinned Rust 1.99.0). Record the exact versions in `build/report.json`; Hello hashes are reproducible for the same compiler/linker versions and options, not promised across toolchain versions.
 
@@ -60,12 +60,12 @@ r2かつINPUT権限の場合だけ、旧runtimeのarena借用終了後にUSBを�
 
 keyboard down/upはHID usage/modifier付き。keyboard無しmouse単独sessionも動作します。相対XY/buttonはboot形式、wheelは検証したsigned8相対descriptor部分形式だけ有効で、それ以外のboot modeはwheel0。絶対usb-tabletは変換しません。現live keyboard/mouse Hostまたはmouse単独Hostを処理し、別の第3controllerの同時mouse収集は未統合。overflowは古い64件を保持後、飽和drop数を通知します。失われたclick/移動は復元できないためconsumerは保持状態の前提をリセットします。viewer mouse UIは対象外、gamepad producer/Bluetoothは工程6、viewer復帰は工程5です。
 
-単独C r2 buildは `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build`（NOTE権限は既定15、--permissionsで制限）。Rustは `python3 tools/build-rust.py --r2 --output build`。生成NOTE/型と既存ELF checkerを使います。Rustは固定1.99.0/rust-src、専用static SSE2/red-zone無しtarget、再構築core/compiler_builtinsで、Bootstrapはbuild-std/JSON target用だけ。guest ELFをhost実行しません。SDK archiveは分離した開発版で、Rust公開gateは工程4残件/全受入まで閉じています。
+展開済みC SDKのルートでr2をビルドするには `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build`（NOTE権限は既定15、--permissionsで制限）。展開済みRust SDKのルートでは `python3 tools/build-rust.py --r2 --output build`。生成NOTE/型と既存ELF checkerを使います。Rustは固定1.99.0/rust-src、専用static SSE2/red-zone無しtarget、再構築core/compiler_builtinsで、Bootstrapはbuild-std/JSON target用だけ。guest ELFをhost実行しません。両SDKは実験版です。実機受入は未完了です。
 
 
 自作プログラムの書き方は[Cプログラミングガイド](sdk-guide.md)を参照してください。
 
-独立配布の`musha-os-vVERSION-x64-c-sdk.zip`にCソース、crt0、libmusha／メモリ処理、リンカースクリプト、ヘッダー、ABIスキーマ、ELF検査、試験、Hello、CMake入口を含めます。空白入りを含む任意の場所へ展開でき、OSリポジトリを必要としません。ABIは**実験候補r1**で変更の可能性があります。Rustはリポジトリ内の**compile-only**検査のみで、ZIPには同梱しません。libc／POSIXやアプリ向け実用I/Oはありません。
+独立配布の`musha-os-0.4.1-c-sdk.zip`にCソース、crt0、libmusha／メモリ処理、リンカースクリプト、ヘッダー、ABIスキーマ、ELF検査、試験、Hello、CMake入口を含めます。空白入りを含む任意の場所へ展開でき、OSリポジトリを必要としません。ABIは**実験候補r1**で変更の可能性があります。Rustはリポジトリ内の**compile-only**検査のみで、ZIPには同梱しません。libc／POSIXやアプリ向け実用I/Oはありません。
 
 必要ツールはPython 3、x86-64 ELF対応Clang、LLVM LLDです。任意でCMake 3.20以上を使えます。`CC`と`LD_LLD`でツールを指定します。独立LLDならRust不要、未指定なら導入済みRustのLLDも利用可能です。リポジトリ検証はRust 1.99.0付属LLDを使います。具体的な版・コマンド・Hello SHA-256は`report.json`へ記録します。ハッシュ再現性は同じツール版・オプションで確認し、異なる版での一致は保証しません。
 

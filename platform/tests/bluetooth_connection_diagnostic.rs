@@ -117,3 +117,19 @@ fn fresh_and_missing_event_snapshots_are_distinct_and_bounded() {
     assert_eq!(fresh.last_event, None);
     assert!(Event::parse(&[8, 4, 0, 0x48, 0]).is_err());
 }
+
+#[test]
+fn command_status_is_not_evidence_of_post_accept_event_delivery() {
+    let mut wait = Wait::new();
+    let status = Event::parse(&[0x0f, 4, 0, 1, 0x19, 0x20]).unwrap();
+    wait.begin(Mode::Stored, 0x48, 0, 10000, [0; 3]);
+    wait.received(1, status);
+    wait.accepted();
+    let early = wait.due(5000, [1, 0, 0]).unwrap();
+    assert_eq!((early.received_events, early.events_after_accept), (1, 0));
+    wait.received(5001, Event::parse(&[8, 4, 0, 0x48, 0, 1]).unwrap());
+    let end = wait.finish(5002, [2, 0, 0]).unwrap();
+    assert_eq!((end.received_events, end.events_after_accept), (2, 1));
+    wait.begin(Mode::Fresh, 0x48, 6000, 16000, [2, 0, 0]);
+    assert_eq!(wait.finish(6001, [2, 0, 0]).unwrap().events_after_accept, 0);
+}

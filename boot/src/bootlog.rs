@@ -318,7 +318,11 @@ pub fn bind(fb: Framebuffer) {
 }
 pub fn initialize(fb: Framebuffer, settings: crate::settings::Settings, fallback: bool) {
     bind(fb);
-    event(Level::Phases, "", format_args!("Musha-OS 0.4.0 starting"));
+    event(
+        Level::Phases,
+        "",
+        format_args!("Musha-OS {} starting", include_str!("../../VERSION").trim()),
+    );
     summary_phase(
         "settings",
         match settings.state {
