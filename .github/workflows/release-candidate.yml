@@ -111,6 +111,8 @@ jobs:
           mkdir -p out/esp/EFI/BOOT
           cp target/x86_64-unknown-uefi/release/musha-boot.efi out/esp/EFI/BOOT/BOOTX64.EFI
           python3 tools/make-usb-image.py out/ci/debug.img
+      - name: macOS virtual FAT32 update on Basic Data and ESP partitions
+        run: python3 tools/test-partition-roundtrip.py --efi out/esp/EFI/BOOT/BOOTX64.EFI --output out/ci/partition-roundtrip
       - name: QEMU USB, input and network regression
         run: |
           python3 tools/smoke-qemu.py --firmware-dir "$MUSHA_FIRMWARE_DIR" --usb-image out/ci/debug.img
@@ -281,6 +283,7 @@ jobs:
           name: test-records
           path: |
             out/ci/*.txt
+            out/ci/partition-roundtrip/report.json
             out/ci/offline-boundaries/timings.json
             out/ci/offline-boundaries/*/*.json
             out/ci/offline-boundaries/*/*.log
