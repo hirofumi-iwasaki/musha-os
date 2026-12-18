@@ -102,7 +102,9 @@ def main():
     assert previous_catalog(packages) == release_catalog() == meta['previous_hashes']
     for package in packages:
         with tempfile.TemporaryDirectory() as tmp:
-            exercise(package, args.candidate, Path(tmp) / 'drive', Path(tmp) / 'backup')
+            # macOS TMPDIR may traverse /var -> /private/var. Resolve only our fixture.
+            base = Path(tmp).resolve(strict=True)
+            exercise(package, args.candidate, base / 'drive', base / 'backup')
 
 
 if __name__ == '__main__':
