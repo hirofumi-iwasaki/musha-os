@@ -447,6 +447,16 @@ mod tests {
         }
     }
     #[test]
+    fn timeout_then_retry_on_same_phy_reacquires_ownership() {
+        let mut io = Fake::new(Mode::Timeout);
+        assert_eq!(phy_id(&mut io), Err(Error::MdioTimeout));
+        io.released();
+        io.mode = Mode::Normal;
+        assert_eq!(phy_id(&mut io), Ok((0x015400a0, 1)));
+        io.released();
+    }
+
+    #[test]
     fn clock_error_after_request_cleans_up() {
         let mut denied = Fake::new(Mode::Denied);
         denied.delay_failure = Some(1);

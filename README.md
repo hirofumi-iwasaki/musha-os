@@ -26,9 +26,9 @@ Musha-OS initializes its runtime, then automatically runs built-in checks and on
 
 1. **OS startup:** boot from UEFI, select the largest GOP mode, and initialize memory, CPU state, timers, and the runtime.
 2. **Checks:** test RAM and discover USB controllers and connected devices. These checks progress cooperatively with application execution.
-3. **Application:** if the root of the FAT32/exFAT data medium contains `AUTORUN.ELF`, the kernel validates it, stops devices, and runs it at Ring 3; its `log` output, exit status, fault or refusal appears on screen, and the machine halts until reboot. Otherwise the bundled **`USB file viewer | READ ONLY`** starts: it lists root files and shows selected contents as hexadecimal and ASCII. The viewer does not write or delete files.
+3. The kernel validates and launches a root `AUTORUN.ELF` once if present. On normal exit or a recoverable fault, it clears application memory and restarts the read-only viewer. Select another ELF with the arrow keys and press Enter. If safe device shutdown cannot be confirmed, restart the computer.
 
-Boot screens distinguish OS startup from the SDK example: before ExitBootServices, `Musha-OS <VERSION>  starting...`; after arena initialization, `Musha-OS <VERSION>  runtime` and `CORE READY`; device enumeration adds `DEVICE DISCOVERY` on the left. VERSION is embedded from the repository file. The external console heading is `AUTORUN.ELF  (Ring 3)`. `Hello Musha-OS!` is SDK sample output only. When the boot-file reader explicitly reports absence, the viewer list status says `AUTORUN.ELF not found in root. Starting file viewer.`; unreadable media keep the existing error and rejected files still halt. There is no application launcher; one application runs per boot.
+The boot log uses the repository VERSION. `Hello Musha-OS!` is sample program output.
 Connect an external USB keyboard to operate the viewer. Q ends the application session; restart to use it again.
 See the [application guide](docs/external-app.md), [SDK](docs/sdk.md), [viewer guide](docs/file-viewer.md) and [diagnostic screen guide](docs/hardware-diagnostics.md).
 
@@ -37,16 +37,8 @@ See the [application guide](docs/external-app.md), [SDK](docs/sdk.md), [viewer g
 Use the v0.4.0 x64 ZIP for drive files. The compressed disk image is for QEMU only. C and Rust SDKs are available separately. See the [release notes](docs/release-notes-0.4.0.md) for checksums and limitations.
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases) provides OS binaries. GitHub's **Source code** archives contain source only.
-v0.3.0 separates the small initial/recovery image (`*-usb.img.gz`), the normal file update (`*-files.zip`) and the C SDK (`*-c-sdk.zip`). The boot partition type is now Microsoft Basic Data, so macOS and Windows show the USB as a normal drive; existing ESP media still boot.
-See the [distribution instructions](docs/distribution-usage.md) and [distribution policy](docs/release-distribution-policy.md).
+The [v0.4.1 development branch](docs/validation-0.4.1.md) enables file updates from the original v0.3.0 and v0.4.0 packages. The published v0.4.0 ZIP lacks the previous file hashes. Keep a separate backup and check the [update instructions](docs/distribution-usage.md) before changing any media. Physical migration remains unverified.
 
-The compatibility target is x64 PCs, with NUC5 as the oldest reference. UEFI x64, GOP, a supported xHCI controller, and an external USB Boot Keyboard are required.
-This is a target, not a compatibility guarantee; see [hardware evidence](docs/hardware-verification-status.md).
-Initial provisioning erases the target USB. The sequence is download, verify hashes, identify the target, deploy and adjust capacity, verify, safely eject, and boot through UEFI.
-A physical-device writer for the small initial image is not provided. Do not raw-copy it to a larger USB; retain the existing verified FAT32 file-placement path.
-
-Normal updates back up, verify, and replace only changed managed files, preserving GPT/FAT32 and user data.
-They do not generate, write, or hash an entire USB device, reformat it, or fall back to a whole-disk rewrite.
 See [macOS](docs/usb-install-macos.md), [Windows](docs/usb-install-windows.md), [Linux](docs/usb-install-linux.md), and [recovery and limitations](docs/distribution-usage.md).
 Windows/Linux device adapters remain unimplemented. Unsigned EFI requires appropriate Secure Boot settings. Internal Mac keyboard support remains optional and unavailable.
 
@@ -56,18 +48,13 @@ Windows/Linux device adapters remain unimplemented. Unsigned EFI requires approp
 |---|---|
 | `EFI/BOOT/BOOTX64.EFI` | Musha-OS itself; do not rename |
 | `AUTORUN.ELF` | Your optional program, added by you |
-| `DIAGNOSE.TXT` | Startup-check marker; keep it |
-| `LICENSE`, `NOTICE` | Apache-2.0 license and third-party notices |
-| `third_party/` | Third-party license texts |
-| `README.TXT` | ASCII/CRLF quick-start instructions |
+| `README.TXT` | Startup marker and quick start. Keep the original bytes. |
+| `DOCS/` | Guides, licenses and notices |
+| `SETTINGS/` | User configuration and OS-owned records |
 
-Build the C sample with `musha-os-v0.3.0-x64-c-sdk.zip`, copy the resulting ELF
-as `AUTORUN.ELF`, and boot through UEFI with Secure Boot off. Without the program,
-the read-only viewer requires an external USB keyboard. Musha-OS never writes
-to this drive. The application ABI is experimental and may change.
-The updater also manages `update-manifest.json` for file verification.
+Boot with x64 UEFI, GOP, xHCI, an external USB keyboard and Secure Boot off. The OS can write managed records under SETTINGS. The updater reads metadata from the original ZIP comment.
 
-### Current status
+### Historical v0.3.0 validation
 
 The external application path, kernel console, shared display grid, GOP mode selection and Basic Data partition type are part of the v0.3.0 normal build. The [C1](docs/ring3-prototype.md), [C2](docs/ring3-elf.md) and [C3](docs/ring3-lifecycle.md) probes remain opt-in; returning to the OS after application exit is not a normal-build feature. The [ABI](docs/application-abi.md) is experimental candidate r1. Rust guest execution, practical application I/O (input, files, display commands, network) and physical NIC networking remain pending. See [policy](docs/boot-readiness-policy.md), [validation](docs/boot-api-validation.md) and [open issues](docs/open-issues-0.3.0.md).
 
@@ -181,9 +168,9 @@ Musha-OS は、OS の実行環境を初期化した後、組込みのチェッ�
 
 1. **OS 起動**：UEFI から起動し、最大の GOP モードを選び、メモリー・CPU・タイマー・ランタイムを初期化します。
 2. **チェック処理**：RAM の検査と USB コントローラー・接続機器の探索を行います。これらはアプリの実行と協調して進みます。
-3. **アプリ**：FAT32/exFAT データ媒体のルートに `AUTORUN.ELF` があれば、カーネルが検査し、機器を停止して Ring 3 で実行します。`log` 出力・終了コード・例外・拒否理由を画面に表示し、再起動まで停止します。なければ同梱の **`USB file viewer | READ ONLY`** が起動し、ルートのファイル一覧と選択したファイルの内容を16進数と ASCII で表示します。書込み・削除は行いません。
+3. ルートに `AUTORUN.ELF` があれば検査後に一度だけ自動起動します。正常終了または復帰可能な例外の後はアプリ用メモリーを消去して読取り専用ビューアーに戻ります。矢印キーで次のELFを選んでEnterで起動できます。デバイスの安全な停止を確認できない場合は再起動してください。
 
-起動表示はSDKサンプルと区別します。ExitBootServices前は `Musha-OS <VERSION>  starting...`、arena初期化後は `Musha-OS <VERSION>  runtime` と `CORE READY`、機器探索開始時は左列に `DEVICE DISCOVERY` を表示します。版はリポジトリのVERSIONを埋め込みます。外部アプリの見出しは `AUTORUN.ELF  (Ring 3)` で、`Hello Musha-OS!` はSDKサンプルの出力専用です。起動ファイルの不在が確定した場合だけ、ファイラー一覧の状態行に `AUTORUN.ELF not found in root. Starting file viewer.` を表示します。媒体を読めない場合の文言とrejected時の停止は変更しません。アプリを選ぶランチャーはなく、1起動につき1アプリです。
+起動ログの版番号はVERSIONから取得します。`Hello Musha-OS!` はサンプルの出力です。
 ビューアーの操作には外付け USB キーボードが必要です。Q でセッションを終了し、再度使う場合は再起動します。
 [アプリの利用方法](docs/external-app.md)、[SDK](docs/sdk.md)、[ファイルビューアー](docs/file-viewer.md)、[実機診断表示](docs/hardware-diagnostics.md)を参照してください。
 
@@ -192,16 +179,8 @@ Musha-OS は、OS の実行環境を初期化した後、組込みのチェッ�
 v0.4.0のドライブ用ファイルはx64 ZIPです。圧縮ディスクイメージはQEMU専用です。C・Rust SDKは個別に配布します。ハッシュ照合と制限は[リリースノート](docs/release-notes-0.4.0.md)を参照してください。
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases)からOSバイナリーを取得できます。GitHubの **Source code** アーカイブはソースコードのみです。
-v0.3.0 では初回・復旧用の小型イメージ（`*-usb.img.gz`）、通常更新用 ZIP（`*-files.zip`）、C SDK（`*-c-sdk.zip`）を分けています。起動パーティションの種別を Microsoft Basic Data に変更し、macOS・Windows で通常の USB として表示されます。既存の ESP 媒体も起動できます。
-[配備手順](docs/distribution-usage.md)と[配布方針](docs/release-distribution-policy.md)を参照してください。
+[v0.4.1開発版](docs/validation-0.4.1.md)ではv0.3.0とv0.4.0の正規配布物からの差分更新に対応します。公開済みv0.4.0 ZIPには旧版ハッシュがありません。別媒体へのバックアップを取り、[更新手順](docs/distribution-usage.md)を確認してください。実USB上の移行は未検証です。
 
-互換性の目標はx64機で、最古の基準機はNUC5です。UEFI x64・GOP・対応xHCI・外付けUSB Boot Keyboardが必要です。
-全機種への対応を保証するものではありません。[実機確認状況](docs/hardware-verification-status.md)を参照してください。
-初回作成は対象USBのデータを消去します。取得→ハッシュ照合→対象確認→配置・容量調整→検証→安全な取り外し→UEFI起動の順で進めます。
-小型イメージの実USB向け初回書込みアダプターは未提供です。大容量USBへの単純なrawコピーは使わず、既存の検証済みFAT32配置経路を維持します。
-
-通常更新は変更ファイルだけを退避・照合して差し替え、GPT/FAT32とユーザーデータを保持します。
-USB全容量のイメージ生成・書込み・ハッシュ走査や再フォーマットは行わず、失敗時の全量書込みへの切替も行いません。
 [macOS](docs/usb-install-macos.md)、[Windows](docs/usb-install-windows.md)、[Linux](docs/usb-install-linux.md)、[復旧と制限](docs/distribution-usage.md)を参照してください。
 Windows/Linuxの実デバイス用アダプターは未実装です。未署名EFIに適したSecure Boot設定が必要です。Mac内蔵キーボード対応はオプショナルで、現状は未対応です。
 
@@ -211,18 +190,13 @@ Windows/Linuxの実デバイス用アダプターは未実装です。未署名E
 |---|---|
 | `EFI/BOOT/BOOTX64.EFI` | Musha-OS本体。改名しないでください |
 | `AUTORUN.ELF` | 利用者が任意で追加するプログラム |
-| `DIAGNOSE.TXT` | 起動チェック用のマーカー。保持してください |
-| `LICENSE`, `NOTICE` | Apache-2.0ライセンスと第三者の帰属表示 |
-| `third_party/` | 第三者ライセンス本文 |
-| `README.TXT` | ASCII・CRLFの起動案内 |
+| `README.TXT` | 起動確認と利用案内。内容を変更しないでください |
+| `DOCS/` | ガイド、ライセンス、帰属表示 |
+| `SETTINGS/` | 利用者設定とOS管理データ |
 
-`musha-os-v0.3.0-x64-c-sdk.zip`でCサンプルをビルドし、生成ELFを
-`AUTORUN.ELF`として置き、Secure Bootを無効にしてUEFI起動します。
-プログラムがなければ読出し専用ビューアーが起動し、外付けUSBキーボードが必要です。
-Musha-OS自体はこの媒体に書き込みません。アプリABIは実験段階で変更の可能性があります。
-更新ツールはファイル照合用の`update-manifest.json`も管理します。
+x64 UEFI、GOP、xHCI、外付けUSBキーボードを使用し、Secure Bootを無効にして起動します。OSはSETTINGS内の管理データに書き込む場合があります。更新ツールは元のZIPコメントから管理情報を取得します。
 
-### 現在の状態
+### v0.3.0当時の検証記録
 
 外部アプリの実行経路、カーネルコンソール、共通文字グリッド、GOP モード選択、Basic Data 種別は v0.3.0 の通常版に含まれます。[C1](docs/ring3-prototype.md)・[C2](docs/ring3-elf.md)・[C3](docs/ring3-lifecycle.md) は任意試験構成のままで、アプリ終了後の OS 復帰は通常版の機能ではありません。[ABI](docs/application-abi.md) は実験候補 r1 です。Rust guest、アプリ向け実用 I/O（入力・ファイル・描画命令・通信）、実機 NIC 通信は残件です。[方針](docs/boot-readiness-policy.md)・[検証](docs/boot-api-validation.md)・[残件](docs/open-issues-0.3.0.md)を参照してください。
 

@@ -214,6 +214,22 @@ mod tests {
         }
     }
     #[test]
+    fn rejected_tail_never_enables_pairing_or_echo() {
+        let mut data = b"pair=on\nlan.echo=on\n#".to_vec();
+        data.resize(MAX_CONFIG_BYTES, b' ');
+        let ok = parse(&data).unwrap();
+        assert!(ok.pair && ok.lan_echo);
+        for tail in [0, 0xff] {
+            data[MAX_CONFIG_BYTES - 1] = tail;
+            assert_eq!(parse(&data), Err(ParseError::NonAscii));
+            assert_eq!(parse(&data).unwrap_or_default(), Config::default());
+        }
+        data[MAX_CONFIG_BYTES - 1] = b' ';
+        data.push(b' ');
+        assert_eq!(parse(&data), Err(ParseError::TooLarge));
+    }
+
+    #[test]
     fn bounded_size() {
         assert!(parse(&[b' '; MAX_CONFIG_BYTES]).is_ok());
         assert_eq!(

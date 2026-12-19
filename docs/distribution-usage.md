@@ -2,17 +2,19 @@
 
 ## English
 
-Status: current v0.4.0 development contract; physical/formal candidate acceptance remains pending. Published v0.3.0 downloads and evidence are unchanged. Bounded OS-owned SETTINGS records, startup configuration, C/Rust execution, r2 and viewer return are locally implemented. Bluetooth software paths exist, but target-adapter/controller compatibility is unverified. Only SETTINGS may be written by the OS; data/viewer/exFAT remain read-only.
+Status: current v0.4.1 development contract; physical/formal candidate acceptance remains pending. Published v0.3.0 downloads and evidence are unchanged. Bounded OS-owned SETTINGS records, startup configuration, C/Rust execution, r2 and viewer return are locally implemented. Bluetooth software paths exist, but target-adapter/controller compatibility is unverified. Only SETTINGS may be written by the OS; data/viewer/exFAT remain read-only.
 
 ### Drive and assets
 
-The drive root is EFI/, DOCS/, empty SETTINGS/ and README.TXT; AUTORUN.ELF belongs to the user. DOCS contains LICENSE, NOTICE, third_party and sdk-guide.md, external-app.md, file-viewer.md, distribution-usage.md. README is ASCII/CRLF, under4 KiB and at most72 columns; its exact length/FNV hash are generated at build time. exFAT remains read-only data media; boot CONFIG support is FAT32-only; see [startup configuration](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.0/docs/startup-configuration.md) for the stage2 development implementation.
+The drive root is EFI/, DOCS/, empty SETTINGS/ and README.TXT; AUTORUN.ELF belongs to the user. DOCS contains LICENSE, NOTICE, third_party and sdk-guide.md, external-app.md, file-viewer.md, distribution-usage.md. README is ASCII/CRLF, under4 KiB and at most72 columns; its exact length/FNV hash are generated at build time. exFAT remains read-only data media; boot CONFIG support is FAT32-only; see [startup configuration](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.1/docs/startup-configuration.md) for the stage2 development implementation.
 
-Release names (no v prefix): musha-os-0.4.0-x64.zip, musha-os-0.4.0-x64-qemu.img.gz, musha-os-0.4.0-c-sdk.zip and musha-os-0.4.0-rust-sdk.zip, plus SHA256SUMS/build-manifest.json. docs.zip is allowed only after documentation stage2/goal17. QEMU image is64 MiB GPT/FAT32, for QEMU only. No deployment ZIP or candidate tar is published. C and Rust execution/wrappers/samples are implemented locally; each generated archive records its actual executable/sample status. Draft attachment remains blocked unless both SDK implementation/sample gates pass.
+Release names (no v prefix): musha-os-0.4.1-x64.zip, musha-os-0.4.1-x64-qemu.img.gz, musha-os-0.4.1-c-sdk.zip and musha-os-0.4.1-rust-sdk.zip, plus SHA256SUMS/build-manifest.json. docs.zip is allowed only after documentation stage2/goal17. QEMU image is64 MiB GPT/FAT32, for QEMU only. No deployment ZIP or candidate tar is published. C and Rust execution/wrappers/samples are implemented locally; each generated archive records its actual executable/sample status. Draft attachment remains blocked unless both SDK implementation/sample gates pass.
 
 The simple USB extraction procedure is awaiting the [formatted-media gate](formatted-media-boot-verification.md); do not infer formatter/hardware acceptance from tool or QEMU tests.
 
 ### Optional differential updater
+
+The v0.4.1 candidate includes verified hashes for the original v0.3.0 files ZIP and v0.4.0 drive ZIP. Use the new ZIP for either upgrade. Keep your backup after an interruption and retry with a fresh backup path. Unknown managed files still stop the update. Only temporary directory migrations have been verified for this version.
 
 Trust the release source and verify the downloaded ZIP against its published SHA256SUMS before use. Package metadata is not a signature. Schema3 metadata lives in the ZIP comment (maximum65,535 bytes), so ordinary extraction creates no manifest/state file. Only an explicit empty SETTINGS directory is serialized; metadata never manages, hashes or overwrites SETTINGS contents. Removing or truncating the comment makes the optional updater reject the package. build-manifest.json remains a separate release asset.
 
@@ -23,7 +25,7 @@ Dry-run is default. The macOS physical adapter requires a writable external phys
 Directory simulation (not physical media):
 
 ```sh
-python3 tools/update-usb.py development/musha-os-0.4.0-x64.zip --volume out/test-volume --backup out/test-backup --test-directory
+python3 tools/update-usb.py development/musha-os-0.4.1-x64.zip --volume out/test-volume --backup out/test-backup --test-directory
 ```
 
 The test directory must already contain EFI/BOOT/BOOTX64.EFI with current or known prior bytes; --apply modifies only this regular-directory simulation. No physical command is executed here. Hardware erase/update operations remain owner-run.
@@ -36,17 +38,19 @@ Historical deployment instructions are preserved in [usage through v0.3.0](distr
 
 ## 日本語
 
-状態：現行v0.4.0開発契約、実機/正式候補受入は未完。公開v0.3.0/証拠は保持。OS所有SETTINGS限定record、起動設定、C/Rust実行、r2、viewer復帰はローカル実装済み。BT software経路はあっても実adapter/controller互換は未検証。OS書込みはSETTINGS内だけでdata/viewer/exFATは読取り専用です。
+状態：現行v0.4.1開発契約、実機/正式候補受入は未完。公開v0.3.0/証拠は保持。OS所有SETTINGS限定record、起動設定、C/Rust実行、r2、viewer復帰はローカル実装済み。BT software経路はあっても実adapter/controller互換は未検証。OS書込みはSETTINGS内だけでdata/viewer/exFATは読取り専用です。
 
 ### 媒体と配布物
 
-rootはEFI/・DOCS/・空SETTINGS/・README.TXT、AUTORUN.ELFは利用者管理。DOCSはLICENSE/NOTICE/third_partyとsdk-guide/external-app/file-viewer/distribution-usage各md。READMEはASCII/CRLF、4 KiB未満/72桁以下で長さ/FNVをビルド生成。exFATは読出しデータ媒体、CONFIG起動経路はFAT32限定。工程2開発実装は[起動設定](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.0/docs/startup-configuration.md)を参照。
+rootはEFI/・DOCS/・空SETTINGS/・README.TXT、AUTORUN.ELFは利用者管理。DOCSはLICENSE/NOTICE/third_partyとsdk-guide/external-app/file-viewer/distribution-usage各md。READMEはASCII/CRLF、4 KiB未満/72桁以下で長さ/FNVをビルド生成。exFATは読出しデータ媒体、CONFIG起動経路はFAT32限定。工程2開発実装は[起動設定](https://github.com/hirofumi-iwasaki/musha-os/blob/release/0.4.1/docs/startup-configuration.md)を参照。
 
-配布名はv無しのmusha-os-0.4.0-x64.zip、-x64-qemu.img.gz、-c-sdk.zip、-rust-sdk.zipとSHA256SUMS/build-manifest.json。docs.zipは文書第2段/目標17後のみ。QEMU像は64 MiB GPT/FAT32の仮想用途のみ。deployment ZIP/candidate tarは公開しません。C/Rust実行・wrapper・sampleはローカル実装済みで、生成archiveは実際の実行/sample状態を記録。両SDK実装/サンプル条件を満たすまでdraft添付を拒否します。
+配布名はv無しのmusha-os-0.4.1-x64.zip、-x64-qemu.img.gz、-c-sdk.zip、-rust-sdk.zipとSHA256SUMS/build-manifest.json。docs.zipは文書第2段/目標17後のみ。QEMU像は64 MiB GPT/FAT32の仮想用途のみ。deployment ZIP/candidate tarは公開しません。C/Rust実行・wrapper・sampleはローカル実装済みで、生成archiveは実際の実行/sample状態を記録。両SDK実装/サンプル条件を満たすまでdraft添付を拒否します。
 
 簡易USB展開手順は[フォーマット媒体の節目](formatted-media-boot-verification.md)待ち。host/QEMUでformatter/実機合格を推論しません。
 
 ### 任意の差分更新
+
+v0.4.1候補はv0.3.0のfiles ZIPとv0.4.0のドライブZIPの正規ハッシュを含みます。どちらからの更新にも新しいZIPを使います。中断時は既存のバックアップを保持し、再試行には別の保存先を指定してください。未知の管理ファイルは上書きせず停止します。今回の移行試験は一時ディレクトリ上で行いました。
 
 配布元を信頼確認しZIPを公開SHA256SUMSで照合。metadataは署名ではありません。schema3はZIP comment内（上限65,535byte）なので通常展開でmanifest/stateを作りません。空SETTINGSだけ明示し、内容の管理/hash/上書きは禁止。commentの削除/切捨てはupdater拒否。build-manifest.jsonは別assetです。
 
@@ -57,7 +61,7 @@ dry-run既定。macOS物理adapterは外付け物理USB/FAT32/512byteとapply UU
 通常directoryの模擬試験（物理媒体ではない）：
 
 ```sh
-python3 tools/update-usb.py development/musha-os-0.4.0-x64.zip --volume out/test-volume --backup out/test-backup --test-directory
+python3 tools/update-usb.py development/musha-os-0.4.1-x64.zip --volume out/test-volume --backup out/test-backup --test-directory
 ```
 
 既存EFI/BOOT/BOOTX64.EFIのbytesが現行または既知前版であることが必要。--applyはこの通常directoryだけに反映。ここで物理操作は実行しません。実媒体消去/更新は所有者実施。

@@ -31,6 +31,7 @@ pub struct WaitSnapshot {
     pub accepted: bool,
     pub completions: [u32; 3],
     pub received_events: u32,
+    pub events_after_accept: u32,
     pub last_event: Option<(u8, u8, u64)>,
 }
 pub struct Wait {
@@ -39,6 +40,7 @@ pub struct Wait {
     reported: bool,
     sampled_at: u64,
     received_events: u32,
+    events_after_accept: u32,
     last_event: Option<(u8, u8, u64)>,
 }
 impl Wait {
@@ -49,6 +51,7 @@ impl Wait {
             reported: false,
             sampled_at: 0,
             received_events: 0,
+            events_after_accept: 0,
             last_event: None,
         }
     }
@@ -58,12 +61,18 @@ impl Wait {
         self.accepted = false;
         self.reported = false;
         self.received_events = 0;
+        self.events_after_accept = 0;
         self.last_event = None;
     }
     /// Record only the public HCI event header while encryption is outstanding.
     /// The event payload can contain private controller or peer data.
     pub fn received(&mut self, now: u64, event: super::Event<'_>) {
         if self.state.is_some() {
+            // The Command Status frame is observed before accepted() is called.
+            // Count later frames separately, without retaining their payloads.
+            if self.accepted {
+                self.events_after_accept = self.events_after_accept.saturating_add(1);
+            }
             self.received_events = self.received_events.saturating_add(1);
             self.last_event = Some((event.code, event.parameters.len() as u8, now));
         }
@@ -84,6 +93,7 @@ impl Wait {
             accepted: self.accepted,
             completions: core::array::from_fn(|i| counts[i].saturating_sub(base[i])),
             received_events: self.received_events,
+            events_after_accept: self.events_after_accept,
             last_event: self.last_event,
         })
     }

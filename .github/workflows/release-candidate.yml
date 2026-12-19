@@ -41,12 +41,12 @@ concurrency:
 jobs:
   macos-candidate:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
       commit: ${{ steps.identity.outputs.commit }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag || github.ref }}
@@ -94,6 +94,8 @@ jobs:
         run: |
           python3 tools/check-sdk.py --c-only --output out/ci/sdk-c
           python3 sdk/tools/build-rust.py --output out/ci/sdk-rust
+          python3 tools/check-sdk.py --c-only --abi-revision 2 --source sdk/tests/io-c.c --output out/ci/sdk-c-r2
+          python3 sdk/tools/build-rust.py --r2 --output out/ci/sdk-rust-r2
       - name: HID mutation and state properties
         timeout-minutes: 2
         run: |
@@ -109,6 +111,8 @@ jobs:
           mkdir -p out/esp/EFI/BOOT
           cp target/x86_64-unknown-uefi/release/musha-boot.efi out/esp/EFI/BOOT/BOOTX64.EFI
           python3 tools/make-usb-image.py out/ci/debug.img
+      - name: macOS virtual FAT32 update on Basic Data and ESP partitions
+        run: python3 tools/test-partition-roundtrip.py --efi out/esp/EFI/BOOT/BOOTX64.EFI --output out/ci/partition-roundtrip
       - name: QEMU USB, input and network regression
         run: |
           python3 tools/smoke-qemu.py --firmware-dir "$MUSHA_FIRMWARE_DIR" --usb-image out/ci/debug.img
@@ -217,6 +221,19 @@ jobs:
         run: |
           cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features external-elf-probe
           python3 tools/smoke-external-elf.py --case mixed-return --efi target/x86_64-unknown-uefi/release/musha-boot.efi --firmware-dir "$MUSHA_FIRMWARE_DIR" --output out/qemu-mixed-return
+          efi=target/x86_64-unknown-uefi/release/musha-boot.efi
+          for lang in c rust; do
+            sample=out/ci/sdk-c-r2/hello-c.elf
+            if [ "$lang" = rust ]; then sample=out/ci/sdk-rust-r2/io-rust.elf; fi
+            python3 tools/smoke-app-return.py --efi "$efi" --firmware-dir "$MUSHA_FIRMWARE_DIR" --output "out/qemu-input-$lang" --elf "$sample" --input --launches 2 --detail 0
+          done
+          python3 tools/smoke-app-return.py --efi "$efi" --firmware-dir "$MUSHA_FIRMWARE_DIR" --output out/qemu-extended --elf out/ci/sdk-c/hello-c.elf --second-exit42 out/qemu-mixed-return/exit-42.elf --detail 0 --launches 20
+      - name: Check settings on disposable QEMU disks
+        run: |
+          cargo build --locked --release --target x86_64-unknown-uefi -p musha-boot --features settings-write-probe
+          for scenario in config protected; do
+            python3 tools/test-settings-write.py --case "$scenario" --qemu qemu-system-x86_64 --firmware-dir "$MUSHA_FIRMWARE_DIR" --efi target/x86_64-unknown-uefi/release/musha-boot.efi --output "out/qemu-settings-$scenario"
+          done
       - name: Build a fresh normal candidate (no publication)
         env:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
@@ -227,6 +244,14 @@ jobs:
             --sdk-sample c:hello.elf=out/ci/sdk-c/hello-c.elf \
             --sdk-sample rust:hello.elf=out/ci/sdk-rust/hello-rust.elf \
             --sdk-sample rust:start-record.elf=out/ci/sdk-rust/start-record-rust.elf
+      - name: Verify migration from published drive packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/ci/history
+          gh release download v0.3.0 --repo hirofumi-iwasaki/musha-os --pattern musha-os-v0.3.0-x64-files.zip --dir out/ci/history
+          gh release download v0.4.0 --repo hirofumi-iwasaki/musha-os --pattern musha-os-0.4.0-x64.zip --dir out/ci/history
+          python3 tools/test-upgrade-history.py out/ci/history "dist/candidate/musha-os-$(cat VERSION)-x64.zip"
       - name: Unpack QEMU asset and generate local exFAT fixture
         run: |
           gzip -dc "dist/candidate/musha-os-$(cat VERSION)-x64-qemu.img.gz" > out/ci/normal.img
@@ -242,7 +267,7 @@ jobs:
           python3 tools/deploy-image.py "$image" out/ci/normal-128MiB.img --capacity-bytes 134217728 --apply
           python3 tools/smoke-normal-viewer.py --bootfile-absent --firmware-dir "$MUSHA_FIRMWARE_DIR" --boot-image out/ci/normal-128MiB.img --data-image out/ci/normal-128MiB.img --reference out/qemu-viewer-fat32-normal --output out/qemu-normal-larger
       - name: Preserve passed distribution only
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: passed-distribution
           path: |
@@ -253,11 +278,12 @@ jobs:
           if-no-files-found: error
       - name: Preserve test records
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-records
           path: |
             out/ci/*.txt
+            out/ci/partition-roundtrip/report.json
             out/ci/offline-boundaries/timings.json
             out/ci/offline-boundaries/*/*.json
             out/ci/offline-boundaries/*/*.log
@@ -269,6 +295,7 @@ jobs:
             out/qemu-*/qemu.log
             out/qemu-*/*.ppm
             out/qemu-*/result.json
+            out/qemu-*/report.json
           if-no-files-found: warn
 
   draft:
@@ -279,13 +306,13 @@ jobs:
       contents: write
     steps:
       # Execute only the reviewed default-branch attachment script, never tag/PR code.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: tools/draft-release.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: passed-distribution
           path: incoming

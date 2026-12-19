@@ -1,4 +1,4 @@
-# Writing a C program for Musha-OS 0.3.0
+# Writing a C program for Musha-OS
 
 Status: current
 
@@ -14,16 +14,16 @@ Only r2 with INPUT permission reopens USB after the old runtime releases its are
 
 Keyboard down/up includes HID usage/modifiers. Mouse-only sessions work without a keyboard. Relative X/Y/buttons use boot format; wheel is enabled only for the validated signed8 relative descriptor subset, otherwise boot mode supplies wheel0. Absolute usb-tablet is not converted. The current live keyboard/mouse Host (or mouse-only Host) is serviced; simultaneous mouse input on a separate third controller is not integrated. Overflow preserves64 older FIFO records then reports a saturated dropped count; consumers must reset held-state assumptions because lost clicks/motion are not reconstructed. Viewer mouse UI is excluded, gamepad production/Bluetooth is stage6, viewer return is implemented locally in stage5; physical acceptance remains open.
 
-Build standalone C r2 with `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build` (NOTE permissions default15; --permissions can restrict them). Rust: `python3 tools/build-rust.py --r2 --output build`. These use generated NOTE/types and the existing ELF checker. Rust uses pinned1.99.0/rust-src, custom static SSE2/no-red-zone target and rebuilt core/compiler_builtins; Bootstrap enables build-std/JSON target only. Never execute guest ELFs on the host. Separate SDK archives remain development-qualified; the Rust release gate stays closed pending remaining stage4/full acceptance.
+From the extracted C SDK root, build r2 with `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build` (NOTE permissions default15; --permissions can restrict them). From the extracted Rust SDK root run `python3 tools/build-rust.py --r2 --output build`. These use generated NOTE/types and the existing ELF checker. Rust uses pinned1.99.0/rust-src, custom static SSE2/no-red-zone target and rebuilt core/compiler_builtins; Bootstrap enables build-std/JSON target only. Never execute guest ELFs on the host. Both SDKs are experimental. Physical acceptance is pending.
 
 
-Stage1 v0.4.0 development: this C/r1 behavior is retained; Rust r1/r2 execution is covered above; viewer launch/return remains stage5. The drive now has DOCS and empty SETTINGS and README is the startup marker. See [distribution usage](distribution-usage.md).
+Stage1 v0.4.0 development: this C/r1 behavior is retained; Rust r1/r2 execution is covered above; the viewer supports repeated launches. The drive now has DOCS and empty SETTINGS and README is the startup marker. See [distribution usage](distribution-usage.md).
 
 This guide is for people who want to write their own program, not only build the sample. Tool commands are in the [SDK reference](sdk.md); how the OS loads and runs the file is in [running an application](external-app.md); the exact numbers are in the [ABI ledger](application-abi.md). The ABI is **experimental candidate r1** and may change in a later version.
 
 ### 1. What a program can do in 0.3.0
 
-For the current v0.4.0 console, required USB-host/boot-media/keyboard discovery → `Musha-OS 0.4.0 ready` → application start → raw `musha_log` output → exit/fault are consecutive output in the same console. Ready level also shows app start/exit/fault/rejection and app bytes. Startup verbosity controls OS events: devices is concise per-device decisions, trace adds transfer/stage/timing detail, and F8/8 selects trace. The ring retains all detail; these display changes do not change the syscall ABI or MAX_LOG_BYTES (4096). The version-specific 0.3.0 behavior below is historical where lifecycle differs.
+For the current v0.4.0 console, required USB-host/boot-media/keyboard discovery → `Musha-OS 0.4.1 ready` → application start → raw `musha_log` output → exit/fault are consecutive output in the same console. Ready level also shows app start/exit/fault/rejection and app bytes. Startup verbosity controls OS events: devices is concise per-device decisions, trace adds transfer/stage/timing detail, and F8/8 selects trace. The ring retains all detail; these display changes do not change the syscall ABI or MAX_LOG_BYTES (4096). The version-specific 0.3.0 behavior below is historical where lifecycle differs.
 
 A program runs at Ring 3 with its own stack and a private memory arena. It can call exactly three operations:
 
@@ -126,7 +126,7 @@ r2 input, files, timers, drawing commands, networking, returning to the viewer w
 
 ## 日本語
 
-現行v0.4.0 consoleでは必須USB host/起動媒体/keyboard探索→`Musha-OS 0.4.0 ready`→app開始→生の`musha_log`出力→終了/faultを同じconsoleへ順に表示します。readyでもapp開始/終了/fault/拒否と生byte出力を表示。起動levelはOS eventを選別し、devicesは簡潔な機器判断、traceは詳細transfer/stage/timing、F8/8はtraceを選択。ringは全詳細を保持し、syscall ABI・MAX_LOG_BYTES（4096）は変えません。以下の0.3.0固有動作はlifecycleが異なる箇所では過去の説明です。
+現行v0.4.0 consoleでは必須USB host/起動媒体/keyboard探索→`Musha-OS 0.4.1 ready`→app開始→生の`musha_log`出力→終了/faultを同じconsoleへ順に表示します。readyでもapp開始/終了/fault/拒否と生byte出力を表示。起動levelはOS eventを選別し、devicesは簡潔な機器判断、traceは詳細transfer/stage/timing、F8/8はtraceを選択。ringは全詳細を保持し、syscall ABI・MAX_LOG_BYTES（4096）は変えません。以下の0.3.0固有動作はlifecycleが異なる箇所では過去の説明です。
 
 ### 工程4 r2実接続到達点 —2026-10-15
 
@@ -138,10 +138,10 @@ r2かつINPUT権限の場合だけ、旧runtimeのarena借用終了後にUSBを�
 
 keyboard down/upはHID usage/modifier付き。keyboard無しmouse単独sessionも動作します。相対XY/buttonはboot形式、wheelは検証したsigned8相対descriptor部分形式だけ有効で、それ以外のboot modeはwheel0。絶対usb-tabletは変換しません。現live keyboard/mouse Hostまたはmouse単独Hostを処理し、別の第3controllerの同時mouse収集は未統合。overflowは古い64件を保持後、飽和drop数を通知します。失われたclick/移動は復元できないためconsumerは保持状態の前提をリセットします。viewer mouse UIは対象外、gamepad producer/Bluetoothは工程6、viewer復帰は工程5でローカル実装済み、実機受入は未確認です。
 
-単独C r2 buildは `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build`（NOTE権限は既定15、--permissionsで制限）。Rustは `python3 tools/build-rust.py --r2 --output build`。生成NOTE/型と既存ELF checkerを使います。Rustは固定1.99.0/rust-src、専用static SSE2/red-zone無しtarget、再構築core/compiler_builtinsで、Bootstrapはbuild-std/JSON target用だけ。guest ELFをhost実行しません。SDK archiveは分離した開発版で、Rust公開gateは工程4残件/全受入まで閉じています。
+展開済みC SDKのルートでr2をビルドするには `python3 tools/check-sdk.py --c-only --abi-revision 2 --source tests/io-c.c --output build`（NOTE権限は既定15、--permissionsで制限）。展開済みRust SDKのルートでは `python3 tools/build-rust.py --r2 --output build`。生成NOTE/型と既存ELF checkerを使います。Rustは固定1.99.0/rust-src、専用static SSE2/red-zone無しtarget、再構築core/compiler_builtinsで、Bootstrapはbuild-std/JSON target用だけ。guest ELFをhost実行しません。両SDKは実験版です。実機受入は未完了です。
 
 
-v0.4.0工程1：以下のC/r1動作を保持し、Rust r1/r2実行は上記工程4に到達、viewer起動/復帰は工程5。媒体はDOCS/空SETTINGS/README起動markerへ変更。[配布利用](distribution-usage.md)参照。
+v0.4.0工程1：以下のC/r1動作を保持し、Rust r1/r2実行は上記工程4に到達、ビューアーから連続起動できます。媒体はDOCS/空SETTINGS/README起動markerへ変更。[配布利用](distribution-usage.md)参照。
 
 本書はサンプルをビルドするだけでなく、自分のプログラムを書きたい人向けの案内です。ツールのコマンドは[SDK リファレンス](sdk.md)、OS がファイルを読み込んで実行する手順は[アプリの実行](external-app.md)、正確な数値は[ABI 台帳](application-abi.md)にあります。ABI は**実験候補 r1** で、後続の版で変わる可能性があります。
 

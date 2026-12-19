@@ -4,6 +4,8 @@ Status: current draft (2026-10-16). Physical v0.4.0 acceptance remains pending.
 
 ## English
 
+v0.4.1 adds software checks for I218 PHY retry and BLE reconnect timing. Physical I218, Realtek, T2 and Bluetooth acceptance remains open. See [validation](validation-0.4.1.md).
+
 “Implemented” describes software, not an accepted physical device. IDs labelled observed come from the cited dated record; owner configuration, expected IDs, acquisition plans and unverified paths are separate. No model is identified from a generic PCI ID alone. The [scope](release-scope-0.4.0.md) determines reference devices; [historical status](hardware-verification-status.md) retains original results.
 
 The Ryzen video IMG_7653 (9.0s) visibly records10EC:8168 rev26, BDF0700 (07:00.0), but not subsystem/BAR/command/TxConfig. Its deployed EFI59a701b1… is associated by deployment provenance, not a hash read from video. This observation does not identify RTL8111H or prove traffic. NUC5 IMG_7654 records8086:15A3 rev03,00:19.0 and a software-NVM refusal. The original captured evidence and its interpretation remain bounded by those exact builds.
@@ -37,6 +39,8 @@ The Ryzen video IMG_7653 (9.0s) visibly records10EC:8168 rev26, BDF0700 (07:00.0
 | Excluded | ThinkPad X31 | No new inventory or acceptance claimed | Outside selected0.4 reference set | Owner-excluded; no driver/boot-support promise | X31 | Owner instruction2026-10-16 / 所有者指示2026-10-16; [scope](release-scope-0.4.0.md) |
 
 ## 日本語
+
+v0.4.1ではI218 PHY再試行とBLE再接続の期限判定を自動試験に追加しました。I218、Realtek、T2、Bluetoothの実機受入は未完了です。[検証記録](validation-0.4.1.md)を参照してください。
 
 「実装済み」はsoftwareの状態で、実機受入ではありません。実測IDは指定した当時記録の値、所有者申告・見込みID・入手予定・未検証経路は別に記します。汎用PCI IDだけでchip型番を断定しません。[scope](release-scope-0.4.0.md)が基準機器を定め、[過去状況](hardware-verification-status.md)の元記録は保持します。
 

@@ -243,6 +243,17 @@ def previous_catalog(packages):
             hashes.setdefault(name, set()).update(values)
     return {n: sorted(values) for (n, values) in sorted(hashes.items())}
 
+def release_catalog(packages=()):
+    """Carry the verified public history even in an offline build."""
+    path = ROOT / 'tools/previous-hashes.json'
+    hashes = json.loads(path.read_text(), object_pairs_hook=no_duplicates)
+    for name in ('EFI/BOOT/BOOTX64.EFI', 'README.TXT'):
+        if not hashes.get(name):
+            raise ValueError('Incomplete release history: ' + name)
+    for name, extra in previous_catalog(packages).items():
+        hashes[name] = sorted(set(hashes.get(name, [])) | set(extra))
+    return hashes
+
 def usb_readme(version):
     """Owner-approved removable-media help: ASCII, CRLF, bounded lines."""
     version_check(version)

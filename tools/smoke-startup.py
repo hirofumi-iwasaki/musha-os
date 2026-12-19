@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import importlib.util, sys, struct, json, time, socket, subprocess, shutil, re
 from pathlib import Path
+VERSION = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / 'tools'))
 spec = importlib.util.spec_from_file_location('usb', root / 'tools/make-usb-image.py')
@@ -112,7 +113,7 @@ def run(name, config, expected, key=None, missing=False, efi=None, failure=False
                 wait(b'Musha-OS halted' if failure else b'VIEWER_FRAME LIST' if observe else b'MUSHA: STARTUP_READY')
                 # Earlier diagnostic snapshots may already contain RING_END.
                 # Require a complete latest dump containing this run's terminal event.
-                terminal = b'Musha-OS halted' if failure else b'Musha-OS 0.4.0 ready'
+                terminal = b'Musha-OS halted' if failure else f'Musha-OS {VERSION} ready'.encode()
                 while True:
                     raw = log.read_bytes()
                     at = raw.rfind(b'MUSHA: RING_BEGIN\n')
@@ -151,7 +152,7 @@ def run(name, config, expected, key=None, missing=False, efi=None, failure=False
                 assert expected.lower() in '\n'.join(primary).lower(), (expected, primary[-20:])
                 assert expected.lower() in '\n'.join(retained).lower(), (expected, retained[-20:])
                 plain = [re.sub(r'^\[\s*\d+\.\d{3}\] ', '', line) for line in primary]
-                assert primary[0] == 'Musha-OS 0.4.0 starting', primary[:3]
+                assert primary[0] == f'Musha-OS {VERSION} starting', primary[:3]
                 assert primary == retained, 'primary/retained startup record mismatch'
                 if key:
                     assert any('settings: Loaded log=Trace ' in line for line in plain), plain
@@ -159,7 +160,7 @@ def run(name, config, expected, key=None, missing=False, efi=None, failure=False
                     assert any(line.startswith('ERROR: ') for line in plain), primary[-20:]
                     assert 'Musha-OS halted' in plain, primary[-20:]
                 elif not observe:
-                    assert 'Musha-OS 0.4.0 ready' in plain, primary[-20:]
+                    assert f'Musha-OS {VERSION} ready' in plain, primary[-20:]
                 if not observe:
                     def body(path):
                         return path.read_bytes().split(b'\n255\n', 1)[1]

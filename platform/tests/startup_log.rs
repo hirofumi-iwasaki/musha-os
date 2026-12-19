@@ -105,7 +105,11 @@ fn five_log_levels_retained_ring_application_and_failure_boundaries() {
                 );
             }
             pixels[..width * height].fill(0x12345678);
-            bootlog::event(Level::Ready, "", format_args!("Musha-OS 0.4.0 ready"));
+            bootlog::event(
+                Level::Ready,
+                "",
+                format_args!("Musha-OS {} ready", version()),
+            );
             if log == LogLevel::Quiet {
                 assert!(pixels.iter().all(|v| *v == 0x12345678));
             } else {
@@ -244,7 +248,7 @@ fn five_log_levels_retained_ring_application_and_failure_boundaries() {
     }
     bootlog::dump();
     let text = debug_text();
-    assert!(text.contains("MUSHA: LOG Musha-OS 0.4.0 ready\n"));
+    assert!(text.contains(&format!("MUSHA: LOG Musha-OS {} ready\n", version())));
     assert!(text.contains("MUSHA: LOG ERROR: clock: missing\n"));
     assert!(text.contains("MUSHA: LOG Musha-OS halted\n"));
     let retained = text.rsplit_once("MUSHA: RING_BEGIN\n").unwrap().1;
@@ -256,11 +260,15 @@ fn five_log_levels_retained_ring_application_and_failure_boundaries() {
     assert!(retained.contains("OverflowStillRetained"));
     assert!(retained.contains("OriginalKeyStillTrace"));
     assert_eq!(retained.matches("TraceBoth SanDisk").count(), 2);
-    assert!(!text.contains("musha-os 0.4.0 starting"));
-    assert!(!text.contains("musha-os 0.4.0 ready"));
+    assert!(!text.contains(&format!("musha-os {} starting", version())));
+    assert!(!text.contains(&format!("musha-os {} ready", version())));
     assert!(retained.contains("application output\n"));
     assert!(retained.contains("stage 299"));
     assert!(!retained.contains("TIMING LIMIT / MORE OMITTED"));
     assert_eq!(&pixels[640 * 480..], &[0x12345678; 16]);
     musha_framebuffer::set_output_enabled(true);
+}
+
+fn version() -> &'static str {
+    include_str!("../../VERSION").trim()
 }

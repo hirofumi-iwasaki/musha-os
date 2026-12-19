@@ -481,3 +481,27 @@ fn pending_metadata_exposes_only_existing_deadline_and_identity_tail() {
     assert_eq!(p.deadline_ms(), 10123);
     assert_eq!(p.identity_tail(), (0, [0xdf, 0x73]));
 }
+
+#[test]
+fn late_encryption_event_cannot_authorize_reused_handle_after_timeout() {
+    let mut store = Store::new();
+    store.load(&record(bond())).unwrap();
+    let event = Event::parse(&[8, 4, 0, 5, 0, 1]).unwrap();
+    for generation in 1..=32 {
+        let mut p = store.begin(generation, 5, 0, 0, [2; 6]).unwrap();
+        p.command_key(generation, 1).unwrap();
+        assert!(matches!(
+            p.encryption(generation - 1, 2, event),
+            Err(Error::Stale)
+        ));
+        if generation % 2 == 1 {
+            assert!(matches!(
+                p.encryption(generation, 10000, event),
+                Err(Error::Timeout)
+            ));
+            assert!(p.encryption(generation, 10001, event).is_err());
+        } else {
+            assert!(p.encryption(generation, 9999, event).is_ok());
+        }
+    }
+}
