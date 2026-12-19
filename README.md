@@ -2,9 +2,9 @@
 
 ## English
 
-**v0.4.0 developer preview — Launch multiple applications in one session**
+**v0.4.1 developer preview — Update from v0.3.0 or v0.4.0 with the new drive ZIP**
 
-[v0.4.0 downloads](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.0) · [Release notes](docs/release-notes-0.4.0.md) · [Release scope](docs/release-scope-0.4.0.md) · [C SDK](docs/sdk.md)
+[v0.4.1 downloads](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.1) · [Release notes](docs/release-notes-0.4.1.md) · [Validation](docs/validation-0.4.1.md) · [C SDK](docs/sdk.md)
 
 Build a C program with the SDK, copy it to the USB as `AUTORUN.ELF`, and Musha-OS runs it at Ring 3 and shows its output. The ABI is experimental and may change. Hardware acceptance passed on NUC5, Ryzen 7 and MacBook Pro 2018. USB read and Hello succeeded on the accepted Mac configuration; older Mac storage failures remain unexplained, and its internal keyboard is unsupported. See [known issues](docs/open-issues-0.3.0.md).
 
@@ -34,10 +34,10 @@ See the [application guide](docs/external-app.md), [SDK](docs/sdk.md), [viewer g
 
 ### Downloads and USB updates
 
-Use the v0.4.0 x64 ZIP for drive files. The compressed disk image is for QEMU only. C and Rust SDKs are available separately. See the [release notes](docs/release-notes-0.4.0.md) for checksums and limitations.
+Use the v0.4.1 x64 ZIP for drive files. The compressed disk image is for QEMU only. C and Rust SDKs are available separately. See the [release notes](docs/release-notes-0.4.1.md) for checksums and limitations.
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases) provides OS binaries. GitHub's **Source code** archives contain source only.
-The [v0.4.1 development branch](docs/validation-0.4.1.md) enables file updates from the original v0.3.0 and v0.4.0 packages. The published v0.4.0 ZIP lacks the previous file hashes. Keep a separate backup and check the [update instructions](docs/distribution-usage.md) before changing any media. Physical migration remains unverified.
+The [v0.4.1 release](docs/validation-0.4.1.md) enables file updates from the original v0.3.0 and v0.4.0 packages. The published v0.4.0 ZIP lacks the previous file hashes. Keep a separate backup and check the [update instructions](docs/distribution-usage.md) before changing any media. Physical migration remains unverified.
 
 See [macOS](docs/usb-install-macos.md), [Windows](docs/usb-install-windows.md), [Linux](docs/usb-install-linux.md), and [recovery and limitations](docs/distribution-usage.md).
 Windows/Linux device adapters remain unimplemented. Unsigned EFI requires appropriate Secure Boot settings. Internal Mac keyboard support remains optional and unavailable.
@@ -145,9 +145,9 @@ and record its source, version, and changes.
 
 ## 日本語
 
-**v0.4.0 開発者プレビュー — 再起動せずに複数のアプリを順に実行**
+**v0.4.1 開発者プレビュー — v0.3.0・v0.4.0からの差分更新に対応**
 
-[v0.4.0 ダウンロード](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.0) · [リリースノート](docs/release-notes-0.4.0.md) · [公開範囲](docs/release-scope-0.4.0.md) · [C SDK](docs/sdk.md)
+[v0.4.1 ダウンロード](https://github.com/hirofumi-iwasaki/musha-os/releases/tag/v0.4.1) · [リリースノート](docs/release-notes-0.4.1.md) · [検証記録](docs/validation-0.4.1.md) · [C SDK](docs/sdk.md)
 
 SDK で C プログラムを作り、`AUTORUN.ELF` として USB へコピーすると、Musha-OS が Ring 3 で実行して出力を表示します。ABI は実験版で変更の可能性があります。NUC5・Ryzen 7・MacBook Pro 2018で実機受入が合格しました。受入時のMac構成ではUSB読込みとHelloが成功しましたが、過去のストレージ失敗原因は未特定で、内蔵キーボードは未対応です。[既知の問題](docs/open-issues-0.3.0.md)を参照。
 
@@ -176,10 +176,10 @@ Musha-OS は、OS の実行環境を初期化した後、組込みのチェッ�
 
 ### ダウンロードとUSB更新
 
-v0.4.0のドライブ用ファイルはx64 ZIPです。圧縮ディスクイメージはQEMU専用です。C・Rust SDKは個別に配布します。ハッシュ照合と制限は[リリースノート](docs/release-notes-0.4.0.md)を参照してください。
+v0.4.1のドライブ用ファイルはx64 ZIPです。圧縮ディスクイメージはQEMU専用です。C・Rust SDKは個別に配布します。ハッシュ照合と制限は[リリースノート](docs/release-notes-0.4.1.md)を参照してください。
 
 [GitHub Releases](https://github.com/hirofumi-iwasaki/musha-os/releases)からOSバイナリーを取得できます。GitHubの **Source code** アーカイブはソースコードのみです。
-[v0.4.1開発版](docs/validation-0.4.1.md)ではv0.3.0とv0.4.0の正規配布物からの差分更新に対応します。公開済みv0.4.0 ZIPには旧版ハッシュがありません。別媒体へのバックアップを取り、[更新手順](docs/distribution-usage.md)を確認してください。実USB上の移行は未検証です。
+[v0.4.1公開版](docs/validation-0.4.1.md)ではv0.3.0とv0.4.0の正規配布物からの差分更新に対応します。公開済みv0.4.0 ZIPには旧版ハッシュがありません。別媒体へのバックアップを取り、[更新手順](docs/distribution-usage.md)を確認してください。実USB上の移行は未検証です。
 
 [macOS](docs/usb-install-macos.md)、[Windows](docs/usb-install-windows.md)、[Linux](docs/usb-install-linux.md)、[復旧と制限](docs/distribution-usage.md)を参照してください。
 Windows/Linuxの実デバイス用アダプターは未実装です。未署名EFIに適したSecure Boot設定が必要です。Mac内蔵キーボード対応はオプショナルで、現状は未対応です。
